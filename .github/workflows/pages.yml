@@ -16,7 +16,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout@v4 cannot fetch this repository because it uses SHA-256 commit ids.
+      - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
       - uses: actions/setup-node@v4
         with:
           node-version: 22
