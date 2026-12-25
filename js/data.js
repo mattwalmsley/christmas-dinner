@@ -81,10 +81,10 @@ export const DISHES = [
       { k: 'oven', n: 'Cook the pigs in blankets', m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 5 }, d: 'Turn once. No pink in the middle.' },
     ] },
   { id: 'stuffing', name: 'Stuffing balls', cat: 'trim', on: true,
-    ing: ['Sage and onion stuffing mix|22|g|cup', 'Butter|5|g|chill'],
+    ing: ['Sage and onion stuffing mix (170 g)|0.125|packs|cup', 'Vegetable oil|0||check'],
     steps: [
-      { k: 'prep', n: 'Make and roll the stuffing balls', m: 15, nb: 'Lay on a greased tray, cover and refrigerate.' },
-      { k: 'oven', n: 'Cook the stuffing balls', m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 14, t: 180, fit: 6 } },
+      { k: 'prep', n: 'Make and roll the stuffing balls', m: 15, nb: 'Lay on a greased tray, cover and refrigerate.', d: 'For each 170 g pack, stir in 350 ml boiling water and leave for 5 minutes to thicken. Cool until you can handle it, then roll with damp hands. If your pack says something different, follow that.' },
+      { k: 'oven', n: 'Cook the stuffing balls', m: 25, t: [180, 210, 180], u: 1, hold: 25, af: { m: 14, t: 180, fit: 6 }, d: 'On a greased tray. Piping hot in the middle.' },
     ] },
   { id: 'meatballs', name: 'Sausage meat balls', cat: 'trim', on: true,
     ing: ['Sausage meat|60|g|meat'],
