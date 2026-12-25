@@ -217,3 +217,12 @@ test('a saved file restores everything, and old plans roll forward', () => {
   assert.equal(next.date, '2027-12-25'); assert.deepEqual(next.done, {}); assert.deepEqual(next.moves, s.moves);
   for (const bad of ['{}', 'hello', '{"app":"other","plan":{}}', 'null']) assert.throws(() => fromFile(bad));
 });
+
+test('a microwaved pudding takes minutes and frees the hob', () => {
+  const s = { ...defaults(), dishes: { ...defaults().dishes, xmaspud: true } }, hob = plan(s);
+  const p = plan({ ...s, method: { xmaspud: 'micro' } }), x = find(p, 'Microwave the Christmas pudding');
+  assert.equal(p.pud - x.start, 15);
+  assert.ok(hob.day.steps.some(y => y.name === 'Steam the Christmas pudding' && y.mins === 120));
+  assert.ok(!p.day.steps.some(y => y.k === 'hob' && y.dish.id === 'xmaspud'));
+  assert.deepEqual(p.warnings, []);
+});

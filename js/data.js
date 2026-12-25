@@ -5,7 +5,7 @@
 // Methods: steps and method describe the default way to cook a dish. methods lists the others,
 //          each with its own steps, any extra ingredients, and needs: 'slow' for a slow cooker.
 // Steps:
-//   k     prep (needs a cook) | oven | hob | slow (slow cooker) | rest (nobody and nothing needed)
+//   k     prep (needs a cook) | oven | hob | slow (slow cooker) | micro (microwave) | rest (nobody and nothing needed)
 //   m     default minutes, 'weight' for the joint's usual sum, or a function of its weight in kg
 //   setting   slow cooker High or Low. overnight: goes in before bed instead of in the small hours
 //   nb    can be done the night before; the text says how to store it
@@ -238,9 +238,13 @@ export const DISHES = [
       { k: 'prep', n: 'Assemble the prawn cocktails', m: 15, late: true, hold: 15 },
     ] },
 
-  { id: 'xmaspud', name: 'Christmas pudding', cat: 'pud', veg: true,
+  { id: 'xmaspud', name: 'Christmas pudding', cat: 'pud', method: 'Steam on the hob', veg: true,
     ing: ['Christmas pudding|100|g|cup', 'Brandy|8|ml|drink'],
-    steps: [{ k: 'hob', n: 'Steam the Christmas pudding', m: 120, hold: 30, d: 'Top up the water as it cooks. Check the label: many can be microwaved in minutes instead.' }] },
+    steps: [{ k: 'hob', n: 'Steam the Christmas pudding', m: 120, hold: 30, d: 'Top up the water as it cooks.' }],
+    methods: [{ id: 'micro', name: 'Microwave', steps: [
+      { k: 'micro', n: 'Microwave the Christmas pudding', m: 5, setting: 'Use the power on the label', hold: 5, d: 'Go by the time on the label, as it depends on the size. Take off any foil or metal, cover loosely and stay with it: the sugar and alcohol can burn if it overheats. Heat small puddings one at a time.' },
+      { k: 'rest', n: 'Leave the pudding to stand', m: 5, stretch: true, d: 'Check it is piping hot in the middle.' },
+    ] }] },
   { id: 'brandybutter', name: 'Brandy butter', cat: 'pud', veg: true,
     ing: ['Butter|15|g|chill', 'Icing sugar|15|g|cup', 'Brandy|5|ml|drink'],
     steps: [{ k: 'prep', n: 'Beat the brandy butter', m: 10, nb: 'Cover and refrigerate.' }] },

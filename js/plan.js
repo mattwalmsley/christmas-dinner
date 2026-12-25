@@ -138,7 +138,7 @@ class Kitchen {
   constructor(s) {
     this.s = s;
     this.ovens = Array.from({ length: s.ovens }, () => []);
-    this.hob = []; this.air = []; this.hands = []; this.help = []; this.slow = [];
+    this.hob = []; this.air = []; this.hands = []; this.help = []; this.slow = []; this.micro = [];
   }
 
   // Most of `list` in use at any moment between a and b.
@@ -196,6 +196,10 @@ class Kitchen {
       // Nobody gets up at 3am to start a ham: put it in at 22:30 instead.
       if (e != null && st.overnight && e - mins > -90 && e - mins < 420) e = this.latest(mins - 90, free);
       return e == null ? null : done(this.slow, 'Slow cooker', e, 1);
+    }
+    if (st.k === 'micro') {
+      const e = this.latest(end, e => Kitchen.peak(this.micro, e - mins, e) < 1);
+      return e == null ? null : done(this.micro, 'Microwave', e, 1);
     }
     const want = this.s.place[d.id], opts = [];
     if (st.af && this.s.air && want !== 'oven' && (want === 'air' || !st.af.manual)) {
@@ -286,7 +290,7 @@ function run(chains, s, clearAt) {
 // Order matters when an oven is full, so if the obvious order hurts, try others.
 function best(chains, s, clearAt) {
   const firm = c => {
-    const cook = c.list.filter(x => ['oven', 'hob', 'slow'].includes(x.st.k)).at(-1);
+    const cook = c.list.filter(x => COOKING.includes(x.st.k)).at(-1);
     return (c.d.weight ? 500 : 0) + (cook ? cook.st.hold ?? 15 : 900);
   };
   let order = [...chains].sort((a, b) => firm(a) - firm(b));
@@ -365,7 +369,7 @@ export function moveJob(s, p, key, list, to, person) {
   return out;
 }
 
-export const COOKING = ['oven', 'hob', 'slow'];
+export const COOKING = ['oven', 'hob', 'slow', 'micro'];
 export const heat = (x, s) => (x.temp ? degrees(x.temp, s) : x.setting || '');
 export const degrees = (c, s) => (s.fan ? `${c}°C fan` : `${c + 20}°C`);
 

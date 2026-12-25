@@ -103,7 +103,7 @@ a { color: var(--green); font-weight: 600; } .link { display: grid; gap: 4px; pa
 .zoom { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .zoom span { margin-right: auto; font-size: .875rem; color: var(--soft); }
 .zoom button { min-width: 44px; height: 44px; border: 1px solid var(--edge); border-radius: 10px; background: none; cursor: pointer; font-size: 1.25rem; } .zoom .fit { font-size: .95rem; padding: 0 14px; font-weight: 600; }
 .zoom button:hover:enabled { background: var(--tint); } .zoom button:disabled { opacity: .4; cursor: default; }
-.lane i.prep { background: var(--prep); } .lane i.oven { background: var(--oven); } .lane i.foil { background: linear-gradient(90deg, var(--foiled) var(--foil), var(--oven) var(--foil)); } .lane i.slow { background: var(--slow); } .lane i.hob { background: var(--hob); }
+.lane i.prep { background: var(--prep); } .lane i.oven { background: var(--oven); } .lane i.foil { background: linear-gradient(90deg, var(--foiled) var(--foil), var(--oven) var(--foil)); } .lane i.slow { background: var(--slow); } .lane i.micro { background: var(--slow); } .lane i.hob { background: var(--hob); }
 
 .events li { display: grid; grid-template-columns: 68px 1fr auto; position: relative; align-items: start; }
 .events li.new { border-top: 1px solid var(--line); }
