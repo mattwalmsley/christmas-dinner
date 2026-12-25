@@ -9,10 +9,11 @@
 .paper td { padding: 4pt 8pt 4pt 0; vertical-align: top; }
 .paper tr { break-inside: avoid; } .paper tr.new, .paper .app tbody tr { border-top: .75pt solid #888; }
 .paper .t { font-weight: 800; white-space: nowrap; width: 3.6em; font-size: 1.1em; }
-.paper .run td:nth-child(3) { width: 7em; } .paper .run td:nth-child(4) { width: 6em; }
+.paper .run td:nth-last-child(2) { width: 7em; } .paper .run td:last-child { width: 6em; } .paper .run .who { width: 6em; font-weight: 700; }
 .job { display: flex; gap: 8pt; }
 .box { display: inline-block; width: 1em; height: 1em; border: 1.2pt solid #000; border-radius: 2pt; flex: none; margin-top: .15em; }
 .paper .serve { font-size: 1.15em; }
+.paper .tight table { font-size: .88em; } .paper .tight td { padding-top: 2.5pt; padding-bottom: 2.5pt; }
 .paper .cols { columns: 2; column-gap: 24pt; } .paper .group { break-inside: avoid; margin-bottom: 12pt; } .paper .group h3 { margin-top: 0; }
 .paper li { break-inside: avoid; } .paper .shop li, .paper .group li, .paper .plain li { display: flex; gap: 8pt; padding: 3pt 0; }
 .paper .group li { border-bottom: .5pt solid #bbb; } .paper .group li span:nth-child(2) { flex: 1; }

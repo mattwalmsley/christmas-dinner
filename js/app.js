@@ -1,13 +1,14 @@
 import { CATEGORIES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, canAhead, hhmm, duration, degrees, amount, encode, decode, toMin } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, canAhead, hhmm, duration, degrees, amount, encode, decode, cookName, jobsFor } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
 const KEY = 'christmas-dinner';
 const $ = q => document.querySelector(q);
-const TABS = [['menu', 'Menu'], ['kitchen', 'Kitchen'], ['plan', 'Plan'], ['shop', 'Shopping'], ['print', 'Print']];
+const TABS = [['menu', 'Menu'], ['shop', 'Shopping'], ['kitchen', 'Kitchen'], ['plan', 'Plan'], ['print', 'Print']];
+const PRINTER = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M7 8V3h10v5M7 17H3V8h18v9h-4M7 14h10v7H7z"/></svg>';
 let S = load(), tab = 'menu', openDish = null, wake = null;
-let picked = new Set(['shopping', 'wall', 'run', 'night']), bigType = false, follow = false;
+let picked = new Set(['shopping', 'wall', 'run', 'people', 'night']), bigType = false, follow = false;
 
 function load() {
   const m = location.hash.match(/^#plan=([\w-]+)$/);
@@ -24,7 +25,7 @@ function load() {
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private browsing: carry on unsaved */ } }
 
 /* ---------- small pieces ---------- */
-const check = (act, id, on, label, sub = '') => `<label class="check"><input type="checkbox" id="${esc(act + '-' + id)}" data-act="${act}" data-id="${esc(id)}" ${on ? 'checked' : ''}><span class="mark"></span><span class="lbl">${label}${sub ? `<small>${sub}</small>` : ''}</span></label>`;
+const check = (act, id, on, label, sub = '', uid = '') => `<label class="check"><input type="checkbox" id="${esc(act + '-' + id + uid)}" data-act="${act}" data-id="${esc(id)}" ${on ? 'checked' : ''}><span class="mark"></span><span class="lbl">${label}${sub ? `<small>${sub}</small>` : ''}</span></label>`;
 const stepper = (key, label, lo, hi, sub = '') => `<div class="field"><span id="l-${key}">${label}${sub ? `<small>${sub}</small>` : ''}</span><div class="stepper" role="group" aria-labelledby="l-${key}"><button type="button" id="dn-${key}" data-act="bump" data-id="${key}" data-by="-1" ${S[key] <= lo ? 'disabled' : ''} aria-label="Fewer">−</button><output>${S[key]}</output><button type="button" id="up-${key}" data-act="bump" data-id="${key}" data-by="1" ${S[key] >= hi ? 'disabled' : ''} aria-label="More">+</button></div></div>`;
 const input = (key, label, type, extra = '', sub = '') => `<label class="field"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><input type="${type}" id="set-${key}" data-act="set" data-id="${key}" value="${esc(S[key])}" ${extra}></label>`;
 const toggle = (key, label, sub = '') => `<label class="field switch"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" role="switch" id="set-${key}" data-act="flag" data-id="${key}" ${S[key] ? 'checked' : ''}></label>`;
@@ -85,6 +86,7 @@ function kitchenView(p) {
       ${p.hasStarter ? input('starterGap', 'Minutes from starter to main', 'number', 'min="10" max="120" step="5" inputmode="numeric"') : ''}
       ${p.hasPud ? input('pudGap', 'Minutes from main to pudding', 'number', 'min="10" max="240" step="5" inputmode="numeric"') : ''}</section>
     <section class="panel"><h3>Kitchen</h3>${stepper('ovens', 'Ovens', 1, 3)}${stepper('rings', 'Hob rings', 1, 8)}${stepper('air', 'Air fryer compartments', 0, 4)}${stepper('cooks', 'People cooking', 1, 4)}
+      ${S.cooks > 1 ? `<div class="names">${Array.from({ length: S.cooks }, (_, i) => `<label><span>Cook ${i + 1}</span><input id="name-${i}" data-act="name" data-id="${i}" maxlength="20" value="${esc(S.names[i] || '')}" placeholder="Name" autocomplete="off"></label>`).join('')}</div>` : ''}
       ${toggle('fan', 'Show fan oven temperatures', 'Turn off for a conventional oven')}</section>
     <section class="panel"><h3>The night before</h3>${toggle('night', 'Prepare ahead', 'Rolls, chops and simmers what it can the evening before')}
       ${S.night ? input('nightStart', 'Start at', 'time', 'required') + `<fieldset><legend>Prepare these ahead</legend>${ahead.map(d => check('ahead', d.id, !S.nightOff[d.id], esc(d.name), esc(d.steps.filter(x => x.nb).at(-1).nb))).join('') || '<p class="small">Nothing on your menu can be made ahead.</p>'}</fieldset>` : ''}</section>
@@ -94,16 +96,16 @@ function kitchenView(p) {
 
 /* ---------- plan ---------- */
 function board(part) {
-  const steps = part.steps.filter(x => x.where && x.mins);
+  const steps = part.steps.filter(x => x.where && x.mins).map(x => (x.k === 'prep' && S.cooks > 1 ? { ...x, where: cookName(S, x.who), cook: x.who } : x));
   if (!steps.length) return '';
   const from = Math.floor(Math.min(...steps.map(x => x.start)) / 60) * 60, to = Math.ceil(Math.max(...steps.map(x => x.end)) / 60) * 60;
-  const span = to - from, lanes = ['Prep', ...[...new Set(steps.map(x => x.where))].filter(w => w !== 'Prep').sort((a, b) => (a === 'Hob') - (b === 'Hob') || b.localeCompare(a, 'en', { numeric: true }) * (a.startsWith('Oven') && b.startsWith('Oven') ? -1 : 1))];
+  const span = to - from, hands = S.cooks > 1 ? Array.from({ length: S.cooks }, (_, i) => cookName(S, i)) : ['Prep'], lanes = [...hands, ...[...new Set(steps.filter(x => x.k !== 'prep').map(x => x.where))].sort((a, b) => (a === 'Hob') - (b === 'Hob') || b.localeCompare(a, 'en', { numeric: true }) * (a.startsWith('Oven') && b.startsWith('Oven') ? -1 : 1))];
   const hours = Array.from({ length: span / 60 }, (_, i) => from + i * 60);
   return `<div class="board" tabindex="0" role="img" aria-label="Chart of when each appliance is in use. The same times are listed below."><div class="board-in" style="--w:${span / 60 * 116}px">
     <div class="hours"><b></b><div>${hours.map(h => `<span style="left:${(h - from) / span * 100}%">${hhmm(h)}</span>`).join('')}</div></div>
-    ${lanes.map(w => {
+    ${lanes.map((w, n) => {
       const rows = [];
-      const bars = steps.filter(x => x.where === w).map(x => {
+      const bars = steps.filter(x => (n < hands.length ? x.k === 'prep' && (x.cook ?? 0) === n : x.k !== 'prep' && x.where === w)).map(x => {
         let r = rows.findIndex(e => e <= x.start); if (r < 0) r = rows.length; rows[r] = x.end;
         return `<i class="${x.k}" style="left:${(x.start - from) / span * 100}%;width:${x.mins / span * 100}%;top:${r * 28 + 5}px" title="${esc(`${x.name}, ${hhmm(x.start)} to ${hhmm(x.end)}`)}"><span>${esc(x.dish.name)}</span></i>`;
       }).join('');
@@ -111,25 +113,41 @@ function board(part) {
     }).join('')}</div></div>`;
 }
 
-function list(events, nextKey) {
+function list(events, nextKey, uid = '') {
   let last = null;
   return `<ol class="events">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
-    const meta = [e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
-    return `<li class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${e.key === nextKey ? 'id="next"' : ''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''))}</li>`;
+    const meta = [S.cooks > 1 && !uid ? (e.who < 0 ? 'Everyone' : cookName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
+    return `<li class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}</li>`;
   }).join('')}</ol>`;
+}
+
+// Which list is showing: 'all', 'split', or one cook's number.
+const viewing = () => (S.cooks > 1 && (S.view === 'split' || Number(S.view) < S.cooks) ? S.view : 'all');
+function lists(events, nextOf) {
+  const v = viewing();
+  if (v === 'all') return list(events, nextOf(-1)?.key);
+  const who = v === 'split' ? Array.from({ length: S.cooks }, (_, i) => i) : [Number(v)];
+  return `<div class="people">${who.map(i => `<div>${v === 'split' ? `<h4>${esc(cookName(S, i))}</h4>` : ''}${list(jobsFor(events, i), nextOf(i)?.key, `-p${i}`)}</div>`).join('')}</div>`;
 }
 
 function planView(p) {
   if (!p.dishes.length) return empty();
-  const all = [...p.night.events, ...p.day.events], next = follow ? all.find(e => !S.done[e.key]) : null;
+  const all = [...p.night.events, ...p.day.events], v = viewing();
+  const nextOf = i => (follow ? (i < 0 ? all : jobsFor(all, i)).find(e => !S.done[e.key]) : null);
+  const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: S.cooks }, (_, i) => i) : [Number(v)];
+  const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: S.cooks }, (_, i) => [String(i), `Just ${cookName(S, i)}`])];
   return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off as you go to light the fairy lights.</p><p id="count"></p>
     <div class="acts"><button type="button" class="btn" id="follow" data-act="follow" aria-pressed="${follow}">${follow ? 'Stop cooking mode' : 'Start cooking mode'}</button><button type="button" class="btn alt" data-act="tab" data-id="print">Print the plan</button><button type="button" class="btn alt" data-act="share">Copy link to share</button></div>
-    ${follow ? `<div class="now"><small>${next ? 'Next job' : 'All done'}</small><strong>${next ? `${hhmm(next.t)} ${esc(next.text)}` : 'Merry Christmas'}</strong>${next ? `<button type="button" class="btn" id="tick" data-act="tick" data-id="${esc(next.key)}">Done, show the next</button>` : ''}</div>` : ''}</section>
+    ${S.cooks > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
+    ${follow ? `<div class="cards">${cards.map(i => {
+      const next = nextOf(i), name = i < 0 ? (next && S.cooks > 1 ? (next.who < 0 ? 'Everyone' : cookName(S, next.who)) : '') : cookName(S, i);
+      return `<div class="now"><small>${name ? `${esc(name)}: ` : ''}${next ? 'next job' : 'all done'}</small><strong>${next ? `${hhmm(next.t)} ${esc(next.text)}` : 'Merry Christmas'}</strong>${next ? `<button type="button" class="btn" id="tick-${i}" data-act="tick" data-id="${esc(next.key)}">Done, show the next</button>` : ''}</div>`;
+    }).join('')}</div>` : ''}</section>
     ${p.warnings.length ? `<section class="warn"><h3>Worth a look</h3><ul>${p.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
     ${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge to defrost by <b>${when(S.date, t.at)}</b>.</p>`).join('')}
-    ${p.night.events.length ? `<section><h3>The night before</h3>${board(p.night)}${list(p.night.events, next?.key)}</section>` : ''}
-    <section><h3>On the day</h3>${board(p.day)}${list(p.day.events, next?.key)}</section>
+    ${p.night.events.length ? `<section><h3>The night before</h3>${board(p.night)}${lists(p.night.events, nextOf)}</section>` : ''}
+    <section><h3>On the day</h3>${board(p.day)}${lists(p.day.events, nextOf)}</section>
     ${Object.keys(S.done).length ? '<button type="button" class="quiet" data-act="undone">Clear all ticks</button>' : ''}`;
 }
 const empty = () => `<section class="intro"><h2>Nothing on the menu yet</h2><p>Tick some dishes and this fills in.</p><button type="button" class="btn" data-act="tab" data-id="menu">Choose dishes</button></section>`;
@@ -144,7 +162,7 @@ function shopView() {
 }
 
 /* ---------- print ---------- */
-const available = p => SHEETS.filter(x => !x.when || x.when(p));
+const available = p => SHEETS.filter(x => !x.when || x.when(p, S));
 const paper = (p, ids, large) => {
   const shop = shopping(S);
   return `<div class="paper ${large ? 'large' : ''}">${available(p).filter(x => ids.has(x.id)).map(x => x.html(S, p, shop, amounts)).join('')}</div>`;
@@ -193,7 +211,7 @@ setInterval(countdown, 10000);
 function draw() {
   const p = plan(S), focus = document.activeElement?.id, scroller = $('.preview')?.scrollTop, boards = [...document.querySelectorAll('.board')].map(b => b.scrollLeft);
   $('#summary').textContent = p.dishes.length ? `${people(S)}. Start ${hhmm(p.first)}, eat ${S.serve}` : 'Nothing chosen yet';
-  $('#tabs').innerHTML = TABS.map(([id, n]) => `<button type="button" id="tab-${id}" data-act="tab" data-id="${id}" ${tab === id ? 'aria-current="page"' : ''}>${n}</button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([id, n]) => `<button type="button" id="tab-${id}" data-act="tab" data-id="${id}" ${tab === id ? 'aria-current="page"' : ''} ${id === 'print' ? 'class="icon" aria-label="Print" title="Print"' : ''}>${id === 'print' ? PRINTER : n}</button>`).join('');
   $('#view').innerHTML = { menu: menuView, kitchen: kitchenView, plan: planView, shop: shopView, print: printView }[tab](p);
   lights(p); countdown(); $('#snow').setAttribute('aria-pressed', fun.snowing); $('#snow').textContent = fun.snowing ? 'Stop the snow' : 'Let it snow';
   if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
@@ -227,6 +245,7 @@ document.addEventListener('change', e => {
   else if (act === 'done') { flip(S.done, id, el.checked); if (el.checked) ticked(id, el.nextElementSibling); }
   else if (act === 'have') flip(S.have, id, el.checked);
   else if (act === 'ahead') flip(S.nightOff, id, !el.checked);
+  else if (act === 'name') { const names = [...S.names]; names[id] = el.value; S = clean({ ...S, names }); }
   else if (act === 'flag') S[id] = el.checked;
   else if (act === 'set') S = clean({ ...S, [id]: el.value === '' ? S[id] : el.value });
   else if (act === 'time' || act === 'weight') {
@@ -249,6 +268,7 @@ document.addEventListener('click', e => {
   const { act, id } = el.dataset;
   if (act === 'tab') { tab = id; draw(); scrollTo(0, 0); return; }
   if (act === 'bump') S[id] += Number(el.dataset.by);
+  else if (act === 'view') S.view = id;
   else if (act === 'open') openDish = openDish === id ? null : id;
   else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.')) delete S.times[k]; delete S.weights[id]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);

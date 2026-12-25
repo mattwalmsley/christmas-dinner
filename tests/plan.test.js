@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, jobsFor } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -103,4 +103,21 @@ test('custom dishes are scheduled, and an empty menu does not break', () => {
   assert.equal(plan(s).day.steps.length, 2);
   assert.ok(plan({ ...s, custom: [] }).day.events.length);
   assert.equal(allDishes(s).at(-1).name, 'Dal');
+});
+
+test('every job has a person, and nobody preps two things at once', () => {
+  for (const cooks of [1, 2, 3, 4]) for (const night of [false, true]) {
+    const s = { ...everything(defaults()), cooks, night, ovens: 2 }, p = plan(s);
+    for (const part of [p.day, p.night]) {
+      const seen = new Set();
+      for (let i = 0; i < cooks; i++) {
+        const mine = jobsFor(part.events, i), prep = mine.filter(e => e.kind === 'prep');
+        mine.forEach(e => seen.add(e.key));
+        prep.slice(1).forEach((e, n) => assert.ok(prep[n].t + prep[n].mins <= e.t, `cook ${i} is double-booked at ${hhmm(e.t)}`));
+        if (part.events.length) assert.ok(prep.length, `cook ${i} has nothing to do`);
+      }
+      assert.equal(seen.size, part.events.length);
+      part.steps.filter(x => x.k === 'prep').forEach(x => assert.ok(x.who >= 0));
+    }
+  }
 });

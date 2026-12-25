@@ -16,7 +16,7 @@ export const defaults = () => ({
   dishes: Object.fromEntries(DISHES.filter(d => d.on).map(d => [d.id, true])),
   custom: [], adults: 8, kids: 0,
   date: christmas(), serve: '13:45', starterGap: 30, pudGap: 60,
-  ovens: 1, rings: 4, air: 0, cooks: 1, fan: true,
+  ovens: 1, rings: 4, air: 0, cooks: 1, names: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
   times: {}, weights: {}, place: {}, recipes: {}, frozen: false,
   have: {}, extras: [], done: {},
@@ -56,6 +56,8 @@ export function clean(raw) {
     starterGap: num(raw.starterGap, 10, 120, 30), pudGap: num(raw.pudGap, 10, 240, 60),
     ovens: num(raw.ovens, 1, 3, 1), rings: num(raw.rings, 1, 8, 4),
     air: num(raw.air, 0, 4, 0), cooks: num(raw.cooks, 1, 4, 1), fan: raw.fan !== false,
+    names: Array.from({ length: 4 }, (_, i) => str(Array.isArray(raw.names) ? raw.names[i] : '', 20).trim()),
+    view: ['all', 'split', '0', '1', '2', '3'].includes(raw.view) ? raw.view : 'all',
     night: !!raw.night, nightStart: clock(raw.nightStart, d.nightStart), nightOff: obj(raw.nightOff, flag),
     times: obj(raw.times, v => num(v, 0, 900, undefined)),
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
@@ -66,6 +68,7 @@ export function clean(raw) {
   };
 }
 
+export const cookName = (s, i) => s.names[i] || `Cook ${i + 1}`;
 export const portions = s => s.adults + s.kids * 0.5;
 export const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 export const hhmm = m => {
@@ -363,8 +366,33 @@ function events(p, s, meal) {
     if (e.items.some(x => x.wait >= 10)) e.note = 'Cover and keep warm.';
   }
   for (const e of out) e.key = (meal ? 'd.' : 'n.') + e.key;
-  return out.sort((a, b) => a.t - b.t || a.order - b.order);
+  out.sort((a, b) => a.t - b.t || a.order - b.order);
+  assign(out, p.steps, s.cooks);
+  return out;
 }
+
+// Give every job to someone. who: a cook's number, or -1 for all hands.
+function assign(list, steps, cooks) {
+  const busy = Array.from({ length: cooks }, () => []), load = Array(cooks).fill(0), quick = Array(cooks).fill(0), owner = {};
+  const all = [...busy.keys()];
+  // Prep first: it ties someone up, and there is never more of it at once than there are cooks.
+  for (const e of list.filter(e => e.kind === 'prep')) {
+    const end = e.t + e.mins;
+    const free = all.filter(i => busy[i].every(([a, b]) => b <= e.t || a >= end));
+    const who = free.sort((a, b) => load[a] - load[b] || a - b)[0];
+    busy[who].push([e.t, end]); load[who] += e.mins; owner[e.dish.id] = who; e.who = who;
+    const st = steps.find(x => x.dish === e.dish && x.k === 'prep' && x.name === e.text); if (st) st.who = who;
+  }
+  // Then the quick jobs, to whoever has free hands, ideally the person already on that dish.
+  for (const e of list.filter(e => e.kind !== 'prep')) {
+    if (e.kind === 'serve' || e.key.endsWith('.dishup')) { e.who = -1; continue; }
+    const dish = (e.dish || e.items?.[0].dish)?.id;
+    const score = i => (busy[i].some(([a, b]) => a < e.t && b > e.t) ? 100 : 0) + (owner[dish] === i ? 0 : 1.5) + quick[i] * 0.5;
+    const who = [...all].sort((a, b) => score(a) - score(b) || a - b)[0];
+    quick[who] += 1; e.who = who; if (dish && owner[dish] == null) owner[dish] = who;
+  }
+}
+export const jobsFor = (events, who) => events.filter(e => e.who === who || e.who === -1);
 
 /* ---------- shopping ---------- */
 
