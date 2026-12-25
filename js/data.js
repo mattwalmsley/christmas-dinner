@@ -3,9 +3,9 @@
 // Ingredients: 'Name|amount per person|unit|aisle'. Amount 0 = "check you have it".
 //              Amount W = the joint's weight.
 // Methods: steps and method describe the default way to cook a dish. methods lists the others,
-//          each with its own steps, any extra ingredients, and needs: 'slow' for a slow cooker.
+//          each with its own steps, any extra ingredients, and needs: 'slow' or 'air' if that kit is required.
 // Steps:
-//   k     prep (needs a cook) | oven | hob | slow (slow cooker) | micro (microwave) | rest (nobody and nothing needed)
+//   k     prep (needs a cook) | oven | hob | slow (slow cooker) | micro (microwave) | air (air fryer only: temp, fit) | rest (nobody and nothing needed)
 //   m     default minutes, 'weight' for the joint's usual sum, or a function of its weight in kg
 //   setting   slow cooker High or Low. overnight: goes in before bed instead of in the small hours
 //   nb    can be done the night before; the text says how to store it
@@ -81,7 +81,13 @@ export const DISHES = [
       { k: 'oven', n: 'Crisp the skin of the crown', m: 15, t: [190, 220, 200], u: 4, hold: 30, d: 'Check it has reached 75°C in the middle.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 20, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
-    ] })) },
+    ] })).concat({ id: 'air', name: 'Air fryer', needs: 'air', steps: [
+      { k: 'prep', n: 'Butter and season the crown', m: 10, nb: 'Cover and keep on the bottom shelf of the fridge.' },
+      { k: 'rest', n: 'Crown out of the fridge', m: 30, hold: 15 },
+      { k: 'air', n: 'Air fry the turkey crown', m: kg => 30 * kg + 20, temp: 165, fit: 99, hold: 30, d: 'Check that it fits with space around it. Turn once. Done when the thickest part reaches 75°C.' },
+      { k: 'rest', n: 'Crown out, rest under foil', m: 20, stretch: true },
+      { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
+    ] }) },
   { id: 'beef', name: 'Beef', cat: 'main', method: 'Roast', weight: { pp: 0.25, min: 1, max: 5, mins: kg => 45 * kg + 20 },
     ing: ['Beef roasting joint|W|kg|meat', 'English mustard|0||check', 'Olive oil|0||check'],
     steps: [
@@ -119,12 +125,16 @@ export const DISHES = [
       { k: 'oven', n: 'Bake the nut roast', m: 45, t: [165, 205, 180], u: 1, hold: 20, af: { m: 35, t: 165, fit: 6 }, d: 'Keep it on its own tray, away from the meat.' },
     ] },
 
-  { id: 'pigs', name: 'Pigs in blankets', cat: 'trim', on: true,
+  { id: 'pigs', name: 'Pigs in blankets', cat: 'trim', method: 'Oven or air fryer', on: true,
     ing: ['Chipolatas|2||meat', 'Smoked streaky bacon|2|rashers|meat'],
     steps: [
       { k: 'prep', n: 'Roll the sausages in bacon', m: 15, nb: 'Lay on a tray, cover and refrigerate.' },
       { k: 'oven', n: 'Cook the pigs in blankets', m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 5 }, d: 'Turn once. No pink in the middle.' },
-    ] },
+    ],
+    methods: [{ id: 'hob', name: 'Fry on the hob', steps: [
+      { k: 'prep', n: 'Roll the sausages in bacon', m: 15, nb: 'Lay on a tray, cover and refrigerate.' },
+      { k: 'hob', n: 'Fry the pigs in blankets', m: 20, hold: 15, d: 'Medium heat, turning often. No pink in the middle.' },
+    ] }] },
   { id: 'stuffing', name: 'Stuffing balls', cat: 'trim', on: true,
     ing: ['Sage and onion stuffing mix (170 g)|0.125|packs|cup', 'Vegetable oil|0||check'],
     steps: [
@@ -147,7 +157,7 @@ export const DISHES = [
     ing: ['Plain flour|20|g|cup', 'Eggs|0.5||chill', 'Milk|30|ml|chill', 'Vegetable oil|0||check'],
     steps: [
       { k: 'prep', n: 'Make the Yorkshire batter', m: 10, nb: 'Refrigerate in a jug and stir before using.' },
-      { k: 'oven', n: 'Bake the Yorkshires', m: 25, t: [200, 220, 210], u: 2, hold: 5, d: 'Heat the oil in the tin until smoking, pour in the batter fast and keep the door shut.' },
+      { k: 'oven', n: 'Bake the Yorkshires', m: 25, t: [200, 220, 210], u: 2, hold: 5, af: { m: 16, t: 200, fit: 4, manual: true }, d: 'Heat the oil in the tin until smoking, pour in the batter fast and keep the door shut.' },
     ] },
 
   { id: 'potatoes', name: 'Roast potatoes', cat: 'veg', on: true, veg: true,
@@ -164,31 +174,50 @@ export const DISHES = [
       { k: 'prep', n: 'Peel and chop the parsnips', m: 10, nb: 'Keep in cold water in the fridge and dry well before roasting.' },
       { k: 'oven', n: 'Roast the parsnips', m: 35, t: [180, 210, 200], u: 1, hold: 10, af: { m: 20, t: 190, fit: 5 }, d: 'Add the honey for the last 10 minutes.' },
     ] },
-  { id: 'carrots', name: 'Boiled carrots', cat: 'veg', on: true, veg: true,
+  { id: 'carrots', name: 'Boiled carrots', cat: 'veg', method: 'Boil on the hob', on: true, veg: true,
     ing: ['Carrots|80|g|veg', 'Butter|3|g|chill'],
     steps: [
       { k: 'prep', n: 'Peel and chop the carrots', m: 10, nb: 'Keep in cold water in the fridge.' },
       { k: 'hob', n: 'Boil the carrots', m: 20, hold: 10, d: 'Includes coming up to the boil.' },
-    ] },
-  { id: 'quickcarrots', name: 'Quick carrots', cat: 'veg', on: true, veg: true,
+    ],
+    methods: [{ id: 'roast', name: 'Roast, oven or air fryer', steps: [
+      { k: 'prep', n: 'Peel and chop the carrots', m: 10, nb: 'Keep in cold water in the fridge.' },
+      { k: 'oven', n: 'Roast the carrots', m: 40, t: [180, 210, 200], u: 1, hold: 15, af: { m: 20, t: 190, fit: 4 } },
+    ] }, { id: 'micro', name: 'Microwave', steps: [
+      { k: 'prep', n: 'Peel and chop the carrots', m: 10, nb: 'Keep in cold water in the fridge.' },
+      { k: 'micro', n: 'Microwave the carrots', m: 10, hold: 5, d: 'Covered, with a splash of water. Stir halfway.' },
+    ] }] },
+  { id: 'quickcarrots', name: 'Quick carrots', cat: 'veg', method: 'Hob', on: true, veg: true,
     ing: ['Carrots|80|g|veg', 'Butter|3|g|chill'],
     steps: [
       { k: 'prep', n: 'Slice the quick carrots thinly', m: 10, nb: 'Keep in cold water in the fridge.' },
       { k: 'hob', n: 'Cook the quick carrots', m: 5, hold: 5, d: 'Have the water boiling first. Still with some bite.' },
-    ] },
-  { id: 'beans', name: 'Green beans', cat: 'veg', on: true, veg: true,
+    ],
+    methods: [{ id: 'micro', name: 'Microwave', steps: [
+      { k: 'prep', n: 'Slice the quick carrots thinly', m: 10, nb: 'Keep in cold water in the fridge.' },
+      { k: 'micro', n: 'Microwave the quick carrots', m: 5, hold: 5, d: 'Covered, with a splash of water.' },
+    ] }] },
+  { id: 'beans', name: 'Green beans', cat: 'veg', method: 'Boil on the hob', on: true, veg: true,
     ing: ['Green beans|60|g|veg'],
     steps: [
       { k: 'prep', n: 'Trim the green beans', m: 5, nb: 'Bag and refrigerate.' },
       { k: 'hob', n: 'Cook the green beans', m: 20, hold: 5, d: 'Includes coming up to the boil. For more bite, cut the time to 10 minutes.' },
-    ] },
-  { id: 'sprouts', name: 'Sliced sprouts with bacon and sage', cat: 'veg', on: true,
+    ],
+    methods: [{ id: 'micro', name: 'Microwave', steps: [
+      { k: 'prep', n: 'Trim the green beans', m: 5, nb: 'Bag and refrigerate.' },
+      { k: 'micro', n: 'Microwave the green beans', m: 5, hold: 5, d: 'Covered, with a splash of water. Stir halfway.' },
+    ] }] },
+  { id: 'sprouts', name: 'Sliced sprouts with bacon and sage', cat: 'veg', method: 'Fry on the hob', on: true,
     credit: 'Based on Jamie Oliver’s “Brussels with hustle”',
     ing: ['Brussels sprouts|84|g|veg', 'Smoked streaky bacon|0.67|rashers|meat', 'Sage|0.34|sprigs|veg', 'Butter|5|g|chill', 'Garlic|0.34|cloves|veg', 'Worcestershire sauce|0.34|tbsp|cup', 'Olive oil|0||check'],
     steps: [
       { k: 'prep', n: 'Finely slice the sprouts and bacon', m: 10, nb: 'Bag the sprouts and bacon separately and refrigerate.', d: 'A food processor slicing disc is quickest.' },
       { k: 'hob', n: 'Fry the bacon and sage, then the sprouts', m: 20, hold: 5, d: 'Crisp the bacon and sage in oil and butter for 5 to 10 minutes. Add damp sprouts, turn the heat up, cover and cook for about 10 minutes. Off the heat, stir in Worcestershire sauce and crushed raw garlic.' },
-    ] },
+    ],
+    methods: [{ id: 'roast', name: 'Roast, oven or air fryer', steps: [
+      { k: 'prep', n: 'Trim and halve the sprouts, slice the bacon', m: 10, nb: 'Bag the sprouts and bacon separately and refrigerate.' },
+      { k: 'oven', n: 'Roast the sprouts and bacon', m: 25, t: [180, 210, 200], u: 1, hold: 10, af: { m: 15, t: 190, fit: 5 }, d: 'Toss in oil with the sage. Shake halfway, and finish with Worcestershire sauce and garlic.' },
+    ] }] },
   { id: 'cabbage', name: 'Braised red cabbage', cat: 'veg', method: 'Hob', veg: true,
     ing: ['Red cabbage|0.125||veg', 'Apples|0.25||veg', 'Onions|0.125||veg', 'Red wine vinegar|10|ml|cup', 'Brown sugar|8|g|cup'],
     steps: [
@@ -205,22 +234,31 @@ export const DISHES = [
     steps: [
       { k: 'hob', n: 'Boil the cauliflower', m: 10, nb: 'Drain well and carry straight on.', hold: 60 },
       { k: 'prep', n: 'Make the cheese sauce and fill the dish', m: 20, nb: 'Cool, cover and refrigerate.' },
-      { k: 'oven', n: 'Bake the cauliflower cheese', m: 35, t: [180, 205, 190], u: 2, hold: 15 },
+      { k: 'oven', n: 'Bake the cauliflower cheese', m: 35, t: [180, 205, 190], u: 2, hold: 15, af: { m: 20, t: 180, fit: 3, manual: true } },
     ] },
 
-  { id: 'gravy', name: 'Giblet gravy', cat: 'sauce', on: true,
+  { id: 'gravy', name: 'Giblet gravy', cat: 'sauce', method: 'Simmer on the hob', on: true,
     ing: ['Carrots|25|g|veg', 'Onions|0.25||veg', 'Garlic|0.5|cloves|veg', 'Rosemary|0.25|sprigs|veg', 'Sage|0.25|sprigs|veg', 'Red wine|30|ml|drink', 'Turkey giblets (or chicken wings)|0||check', 'Cornflour|0||check'],
     steps: [
       { k: 'prep', n: 'Chop the gravy veg', m: 10, nb: 'Carry straight on to roasting.' },
       { k: 'oven', n: 'Roast the giblets, veg and herbs', m: 30, t: [155, 210, 180], u: 1, hold: 30, nb: 'Carry straight on to the hob.' },
       { k: 'hob', n: 'Simmer the gravy stock', m: 120, hold: 60, nb: 'Strain, cool quickly and refrigerate.', d: 'Add the red wine, let it bubble, then cover with water. Longer is fine.' },
       { k: 'hob', n: 'Finish the gravy', m: 10, hold: 10, d: 'Strain if you have not already. Add the turkey juices, thicken with cornflour mixed into cold water, and bring to a full boil.' },
-    ] },
-  { id: 'cranberry', name: 'Cranberry sauce', cat: 'sauce', veg: true,
+    ],
+    methods: [{ id: 'slow', name: 'Slow cooker', needs: 'slow', steps: [
+      { k: 'prep', n: 'Chop the gravy veg', m: 10, nb: 'Carry straight on to roasting.' },
+      { k: 'oven', n: 'Roast the giblets, veg and herbs', m: 30, t: [155, 210, 180], u: 1, hold: 30, nb: 'Carry straight on to the slow cooker.' },
+      { k: 'slow', n: 'Slow cook the gravy stock', m: 240, setting: 'High', hold: 60, nb: 'Strain, cool quickly and refrigerate.', d: 'Boil the red wine first, then add it with enough hot water to cover.' },
+      { k: 'hob', n: 'Finish the gravy', m: 10, hold: 10, d: 'Strain if you have not already. Add the turkey juices, thicken with cornflour mixed into cold water, and bring to a full boil.' },
+    ] }] },
+  { id: 'cranberry', name: 'Cranberry sauce', cat: 'sauce', method: 'Hob', veg: true,
     ing: ['Cranberries|35|g|veg', 'Caster sugar|12|g|cup', 'Oranges|0.13||veg'],
     steps: [
       { k: 'hob', n: 'Make the cranberry sauce', m: 15, hold: 240, nb: 'Cool and refrigerate. Serve cold.', d: 'Simmer until the berries burst. It thickens as it cools.' },
-    ] },
+    ],
+    methods: [{ id: 'micro', name: 'Microwave', steps: [
+      { k: 'micro', n: 'Microwave the cranberry sauce', m: 10, hold: 240, nb: 'Cool and refrigerate. Serve cold.', d: 'Use a big bowl, as it bubbles up. Stir every few minutes until the berries burst.' },
+    ] }] },
   { id: 'bread', name: 'Bread sauce', cat: 'sauce', veg: true,
     ing: ['Milk|70|ml|chill', 'Breadcrumbs|14|g|cup', 'Onions|0.125||veg', 'Cloves|0||check', 'Bay leaves|0||check'],
     steps: [

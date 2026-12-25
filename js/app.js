@@ -1,11 +1,12 @@
 import { CATEGORIES, DISHES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob, toFile, fromFile } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, heat, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob, toFile, fromFile, homeStep, placesFor, putIn, isAhead, setAhead } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
 const KEY = 'christmas-dinner';
 const $ = q => document.querySelector(q);
 const TABS = [['menu', 'Menu'], ['shop', 'Shopping'], ['kitchen', 'Kitchen'], ['plan', 'Plan'], ['print', 'Print']];
+const DOTS = '<svg class="dots" viewBox="0 0 16 24" width="16" height="24" fill="currentColor" aria-hidden="true"><path d="M3 4h3v3H3zM10 4h3v3h-3zM3 10.5h3v3H3zM10 10.5h3v3h-3zM3 17h3v3H3zM10 17h3v3h-3z"/></svg>';
 const PRINTER = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M7 8V3h10v5M7 17H3V8h18v9h-4M7 14h10v7H7z"/></svg>';
 let S = load(), tab = 'menu', openDish = null, wake = null;
 let picked = new Set(['shopping', 'wall', 'run', 'people', 'night']), bigType = false, follow = false;
@@ -86,10 +87,91 @@ function details(d) {
     <div class="acts">${edited ? `<button type="button" class="quiet" data-act="reset" data-id="${d.id}">Use default timings</button>` : ''}${d.custom ? `<button type="button" class="quiet" data-act="remove" data-id="${d.id}">Remove dish</button>` : ''}</div></div>`;
 }
 
+/* ---------- one colour for each place ---------- */
+const COLOUR = [['Oven', 'oven'], ['Air fryer', 'air'], ['Hob', 'hob'], ['Slow cooker', 'slow'], ['Microwave', 'micro'], ['Table', 'table']];
+const tint = where => COLOUR.find(([n]) => String(where).startsWith(n))?.[1] || 'prep';
+const tag = (where, text = where) => (where ? `<span class="tag at-${tint(where)}">${esc(text)}</span>` : '');
+
+/* ---------- boxes: which dish cooks where ---------- */
+let held = null; // the chip picked up by tapping, as kind:dish
+// Which boxes a chip may go in. Two sets of boxes: where a dish cooks, and when it is prepped.
+const fits = key => { const [kind, id] = key.split(':'); return kind === 'when' ? ['day', 'night'] : placesFor(id, S).map(x => x.place); };
+const chip = (kind, d, sub) => { const key = `${kind}:${d.id}`; return `<button type="button" class="chip ${held === key ? 'held' : ''}" id="chip-${kind}-${d.id}" data-act="hold" data-id="${key}" aria-pressed="${held === key}">${DOTS}<span>${esc(d.name)}<small>${sub}</small></span></button>`; };
+const boxEl = (kind, id, name, colour, chips, empty) => {
+  const mine = held?.startsWith(kind + ':'), ok = mine && fits(held).includes(id.replace(/\d$/, '')), inside = chips.includes('aria-pressed="true"');
+  return `<div class="box-in at-${colour} ${mine ? (ok ? 'ok' : 'no') : ''}" data-box="${id}"><h4>${name}</h4>${chips}${ok && !inside ? `<button type="button" class="here" data-act="puthere" data-id="${id}">Move here</button>` : !chips ? `<p class="small">${empty}</p>` : ''}</div>`;
+};
+function whenBoxes(p) {
+  const list = p.dishes.filter(canAhead); if (!list.length) return '';
+  const into = on => list.filter(d => isAhead(d, S) === on).map(d => chip('when', d, on ? esc(d.steps.filter(x => x.nb).at(-1).nb) : 'Can be done ahead')).join('');
+  return `<section class="boxset"><h3>When things are prepped</h3><p class="small">Drag a dish across to do its prep the night before, or tap it and then tap the box.</p>
+    <div class="boxes wide-boxes">${boxEl('when', 'night', `Night before${S.night ? `, from ${S.nightStart}` : ''}`, 'night', into(true), 'Nothing yet. Drop a dish here to get ahead.')}${boxEl('when', 'day', 'On the day', 'prep', into(false), 'Everything that can be done ahead is.')}</div></section>`;
+}
+function boxes(p) {
+  const list = [...(S.ovens > 1 ? Array.from({ length: S.ovens }, (_, i) => [`oven${i}`, `Oven ${i + 1}`]) : [['oven0', 'Oven']]), ['hob', 'Hob'], ['air', 'Air fryer'], ['slow', 'Slow cooker'], ['micro', 'Microwave']];
+  const at = {}, chips = p.dishes.filter(d => homeStep(d.steps));
+  for (const d of chips) {
+    const x = [...p.day.steps, ...p.night.steps].find(x => x.dish === d && x.idx === homeStep(d.steps).i);
+    if (x) (at[x.where] ||= []).push([d, x]);
+  }
+  return `<section class="boxset" id="boxes"><h3>Where things cook</h3><p class="small">Drag a dish into another box, or tap it and then tap the box. Times change to suit.</p>
+    <div class="boxes">${list.map(([id, name]) => boxEl('cook', id, name, tint(name), (at[name] || []).map(([d, x]) =>
+      chip('cook', d, `${duration(x.mins)}${x.temp || x.setting === 'High' || x.setting === 'Low' ? `, ${esc(heat(x, S))}` : ''}`)).join(''),
+      S[id] === 0 ? 'You have none yet. Dropping a dish here adds one.' : 'Nothing here')).join('')}</div>
+    ${Object.keys(S.place).length + Object.keys(S.method).length ? '<button type="button" class="quiet" data-act="unplace">Back to the usual places</button>' : ''}</section>`;
+}
+function goAhead(id, on) {
+  const d = plan(S).dishes.find(x => x.id === id), had = new Set(plan(S).warnings);
+  S = clean(setAhead(S, id, on)); held = null;
+  toast(plan(S).warnings.find(w => !had.has(w)) || `${d.name}: prep moved to ${on ? 'the night before' : 'the day'}`); redraw();
+}
+function place(key, box) {
+  const [kind, id] = key.split(':');
+  if (kind === 'when') return goAhead(id, box === 'night');
+  const d = plan(S).dishes.find(x => x.id === id), name = box.startsWith('oven') ? 'oven' : { hob: 'hob', air: 'air fryer', slow: 'slow cooker', micro: 'microwave' }[box];
+  const next = putIn(S, id, box); held = null;
+  if (!next) { toast(`There are no timings for ${d.name.toLowerCase()} in the ${name}. You can add it as your own dish on the menu.`); return redraw(); }
+  const had = new Set(plan(S).warnings); S = clean(next);
+  toast(plan(S).warnings.find(w => !had.has(w)) || `${d.name} moved to the ${name}`); redraw();
+}
+let lift = null;
+$('#view').addEventListener('pointerdown', e => {
+  const chip = e.target.closest('.chip'); if (!chip || e.button || (e.pointerType !== 'mouse' && !e.target.closest('.dots'))) return;
+  lift = { chip, id: e.pointerId, x: e.clientX, y: e.clientY, sy: scrollY, on: false };
+});
+function overBox(e, set) { return [...set.querySelectorAll('.box-in')].find(b => { const r = b.getBoundingClientRect(); return e.x >= r.left && e.x <= r.right && e.y >= r.top && e.y <= r.bottom; }); }
+function carry() {
+  if (!lift?.on) return;
+  const { chip, nx, ny } = lift;
+  if (ny < 80) scrollBy(0, -(80 - ny) / 6); else if (ny > innerHeight - 100) scrollBy(0, (ny - innerHeight + 100) / 6);
+  chip.style.translate = `${nx - lift.x}px ${ny - lift.y + scrollY - lift.sy}px`;
+  const set = chip.closest('.boxes'), over = overBox({ x: nx, y: ny }, set);
+  set.querySelectorAll('.box-in').forEach(b => b.classList.toggle('over', b === over && b.classList.contains('ok')));
+  requestAnimationFrame(carry);
+}
+addEventListener('pointermove', e => {
+  if (!lift || e.pointerId !== lift.id) return;
+  lift.nx = e.clientX; lift.ny = e.clientY;
+  if (lift.on || Math.hypot(e.clientX - lift.x, e.clientY - lift.y) < 6) return;
+  lift.on = true; lift.chip.classList.add('lifted');
+  const can = fits(lift.chip.dataset.id);
+  lift.chip.closest('.boxes').querySelectorAll('.box-in').forEach(b => { const ok = can.includes(b.dataset.box.replace(/\d$/, '')); b.classList.toggle('ok', ok); b.classList.toggle('no', !ok); });
+  carry();
+});
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => {
+  if (!lift || e.pointerId !== lift.id) return;
+  const l = lift; lift = null; if (!l.on) return;
+  // The click that follows a drag must not also count as a tap.
+  // Touch screens send no click after a drag, so stop listening straight away or the next real tap is lost.
+  const swallow = c => { c.stopPropagation(); c.preventDefault(); };
+  addEventListener('click', swallow, true); setTimeout(() => removeEventListener('click', swallow, true), 40);
+  const to = overBox({ x: e.clientX, y: e.clientY }, l.chip.closest('.boxes')), from = l.chip.closest('.box-in');
+  if (t === 'pointerup' && to && to !== from) place(l.chip.dataset.id, to.dataset.box); else redraw();
+});
+
 /* ---------- kitchen ---------- */
 const names = (key, n, role) => (n ? `<div class="names">${Array.from({ length: n }, (_, i) => `<label><span>${role} ${n > 1 ? i + 1 : ''}</span><input id="${key}-${i}" data-act="name" data-id="${key}.${i}" maxlength="20" value="${esc(S[key][i])}" placeholder="Name" autocomplete="off"></label>`).join('')}</div>` : '');
 function kitchenView(p) {
-  const ahead = p.dishes.filter(canAhead);
   return `<section class="intro"><h2>When, and what with?</h2><p>The plan only uses the ovens, rings and hands you say you have.</p></section>
   <div class="two">
     <section class="panel"><h3>Time</h3>${input('date', 'Date', 'date', 'required')}${input('serve', 'Sit down at', 'time', 'required')}
@@ -100,10 +182,10 @@ function kitchenView(p) {
     <section class="panel"><h3>People</h3>${stepper('cooks', 'Cooking', 1, 4, 'Prep, oven and hob')}${names('names', S.cooks, 'Cook')}
       ${stepper('helpers', 'Helping, not cooking', 0, 4, 'Table, drinks, plates and washing up')}${names('helperNames', S.helpers, 'Helper')}
       ${S.helpers ? '<p class="small">Add jobs for helpers under “Table and helping out” on the menu.</p>' : ''}</section>
-    <section class="panel"><h3>The night before</h3>${toggle('night', 'Prepare ahead', 'Rolls, chops and simmers what it can the evening before')}
-      ${S.night ? input('nightStart', 'Start at', 'time', 'required') + `<fieldset><legend>Prepare these ahead</legend>${ahead.map(d => check('ahead', d.id, !S.nightOff[d.id], esc(d.name), esc(d.steps.filter(x => x.nb).at(-1).nb))).join('') || '<p class="small">Nothing on your menu can be made ahead.</p>'}</fieldset>` : ''}</section>
+    <section class="panel"><h3>The night before</h3>${toggle('night', 'Prepare ahead', 'Does everything it can the evening before')}
+      ${S.night ? input('nightStart', 'Start at', 'time', 'required') + '<p class="small">Choose which dishes under “When things are prepped” below.</p>' : ''}</section>
     ${p.dishes.some(d => d.poultry) ? `<section class="panel"><h3>Turkey</h3>${toggle('frozen', 'It is frozen', 'Works out when to start defrosting')}${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge by <b>${when(S.date, t.at)}</b>. That allows 12 hours per kg.</p>`).join('')}</section>` : ''}
-  </div>`;
+  </div>${whenBoxes(p)}${p.dishes.length ? boxes(p) : ''}`;
 }
 
 /* ---------- plan ---------- */
@@ -128,9 +210,9 @@ function board(part) {
       const bars = steps.filter(x => (n < hands.length ? x.k === 'prep' && (x.cook ?? 0) === n : x.k !== 'prep' && x.where === w)).map(x => {
         const left = (x.start - from) / 60 * px, wide = x.mins / 60 * px, text = labelWidth(x.dish.name), out = text > wide;
         let r = rows.findIndex(e => e <= left); if (r < 0) r = rows.length; rows[r] = left + (out ? wide + text : wide);
-        return `<i class="${x.k}${out ? ' out' : ''}${x.foil?.off ? ' foil' : ''}" style="left:${(x.start - from) / span * 100}%;width:${x.mins / span * 100}%;top:${r * 28 + 5}px${x.foil?.off ? `;--foil:${x.foil.on / x.mins * 100}%` : ''}" title="${esc(`${x.name}, ${hhmm(x.start)} to ${hhmm(x.end)}${x.foil?.on && x.foil.off ? `, foil off at ${hhmm(x.end - x.foil.off)}` : ''}`)}"><span>${esc(x.dish.name)}</span></i>`;
+        return `<i class="at-${tint(x.k === 'prep' ? (x.help ? 'Table' : 'Prep') : x.where)}${out ? ' out' : ''}${x.foil?.off ? ' foil' : ''}" style="left:${(x.start - from) / span * 100}%;width:${x.mins / span * 100}%;top:${r * 28 + 5}px${x.foil?.off ? `;--foil:${x.foil.on / x.mins * 100}%` : ''}" title="${esc(`${x.name}, ${hhmm(x.start)} to ${hhmm(x.end)}${x.foil?.on && x.foil.off ? `, foil off at ${hhmm(x.end - x.foil.off)}` : ''}`)}"><span>${esc(x.dish.name)}</span></i>`;
       }).join('');
-      return rows.length ? `<div class="lane"><b>${esc(w)}</b><div style="height:${rows.length * 28 + 10}px;--hour:${100 / (span / 60)}%">${bars}</div></div>` : '';
+      return rows.length ? `<div class="lane"><b>${n < hands.length ? '' : `<span class="dot at-${tint(w)}"></span>`}${esc(w)}</b><div style="height:${rows.length * 28 + 10}px;--hour:${100 / (span / 60)}%">${bars}</div></div>` : '';
     }).join('')}</div></div>`;
 }
 
@@ -139,8 +221,8 @@ function list(events, nextKey, uid = '') {
   let last = null;
   return `<ol class="events" data-who="${uid.slice(2)}" data-part="${part}">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
-    const meta = [napping(e) ? `Snoozed until ${clockAt(S.snooze[e.key])}` : '', team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
-    return `<li data-key="${esc(e.key)}" class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}${e.step && !e.step.stretch && !S.done[e.key] ? `<button type="button" class="grip" id="grip-${esc(e.key + uid)}" aria-label="Move ${esc(e.text)}. Drag, or use the up and down arrow keys."><svg viewBox="0 0 16 24" width="16" height="24" fill="currentColor" aria-hidden="true"><path d="M3 4h3v3H3zM10 4h3v3h-3zM3 10.5h3v3H3zM10 10.5h3v3h-3zM3 17h3v3H3zM10 17h3v3h-3z"/></svg></button>` : ''}</li>`;
+    const meta = [napping(e) ? `Snoozed until ${clockAt(S.snooze[e.key])}` : '', team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
+    return `<li data-key="${esc(e.key)}" class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), tag(e.where) + esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}${e.step && !e.step.stretch && !S.done[e.key] ? `<button type="button" class="grip" id="grip-${esc(e.key + uid)}" aria-label="Move ${esc(e.text)}. Drag, or use the up and down arrow keys.">${DOTS}</button>` : ''}</li>`;
   }).join('')}</ol>`;
 }
 
@@ -257,7 +339,7 @@ $('#view').addEventListener('wheel', e => {
   e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY / 250), el, e.clientX - el.getBoundingClientRect().left);
 }, { passive: false });
 let sized = innerWidth;
-addEventListener('resize', () => { if (tab === 'plan' && innerWidth !== sized) { sized = innerWidth; draw(); } });
+addEventListener('resize', () => { if (tab === 'plan' && !drag && innerWidth !== sized) { sized = innerWidth; draw(); } });
 document.fonts?.ready.then(() => { if (tab === 'plan') draw(); });
 
 /* ---------- dragging jobs up, down or to someone else's list ---------- */
@@ -271,11 +353,20 @@ function drop(key, ol, to) {
   const after = plan(S), bad = after.warnings.find(w => !had.has(w)), now = [...after.night.events, ...after.day.events].find(e => e.key === key);
   toast(bad || `${now.text}: now ${hhmm(now.t)}${team(S) > 1 ? `, ${personName(S, now.who)}` : ''}`);
 }
+// Prep that could be done at the other time gets a strip to drop it on, always in reach at the top of the screen.
+const strip = $('#shift');
+function switchable(key) {
+  const p = plan(S), e = [...p.night.events, ...p.day.events].find(x => x.key === key), d = e?.step?.dish; if (!d || !canAhead(d)) return null;
+  if (key[0] === 'n') return { id: d.id, on: false };
+  const st = d.steps.slice(0, e.step.idx + 1);
+  return !isAhead(d, S) && st.every(x => x.nb) ? { id: d.id, on: true } : null;
+}
 function track() {
   if (!drag) return;
-  const { li, x, y } = drag, edge = 90;
+  const { li, x, y } = drag, bar = drag.swap ? strip.offsetHeight + 12 : 0, edge = 90 + bar;
+  drag.onStrip = !!bar && y < bar; strip.classList.toggle('over', drag.onStrip);
   // Scroll when held near the top or bottom of the screen.
-  if (y < edge) scrollBy(0, -(edge - y) / 6); else if (y > innerHeight - edge) scrollBy(0, (y - innerHeight + edge) / 6);
+  if (y < edge && !drag.onStrip) scrollBy(0, -(edge - y) / 6); else if (y > innerHeight - edge) scrollBy(0, (y - innerHeight + edge) / 6);
   li.style.translate = `0 ${y + scrollY - drag.startY}px`;
   document.querySelectorAll('.drop').forEach(el => el.classList.remove('drop', 'below'));
   const lists = [...document.querySelectorAll('.events')].filter(ol => ol.dataset.part === drag.ol.dataset.part);
@@ -291,12 +382,15 @@ $('#view').addEventListener('pointerdown', e => {
   e.preventDefault(); grip.focus({ preventScroll: true });
   const li = grip.closest('li'), ol = li.parentElement;
   drag = { li, ol, id: e.pointerId, x: e.clientX, y: e.clientY, startY: e.clientY + scrollY, from: [...ol.children].indexOf(li), key: li.dataset.key };
+  drag.swap = switchable(drag.key);
+  if (drag.swap) { strip.textContent = drag.swap.on ? 'Drop here to do it the night before' : 'Drop here to do it on the day'; strip.classList.add('show'); }
   li.classList.add('dragging'); track();
 });
 addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => {
   if (!drag || e.pointerId !== drag.id) return;
-  const d = drag; drag = null; cancelAnimationFrame(d.raf);
+  const d = drag; drag = null; cancelAnimationFrame(d.raf); strip.classList.remove('show', 'over');
+  if (t === 'pointerup' && d.onStrip) return goAhead(d.swap.id, d.swap.on);
   if (t === 'pointerup' && d.over && (d.over !== d.ol || d.to !== d.from)) drop(d.key, d.over, d.to);
   redraw();
 });
@@ -372,9 +466,8 @@ document.addEventListener('change', e => {
   if (act === 'dish') flip(S.dishes, id, el.checked);
   else if (act === 'done') { flip(S.done, id, el.checked); if (el.checked) ticked(id, el.nextElementSibling); }
   else if (act === 'have') flip(S.have, id, el.checked);
-  else if (act === 'ahead') flip(S.nightOff, id, !el.checked);
   else if (act === 'name') { const [key, i] = id.split('.'), list = [...S[key]]; list[i] = el.value; S = clean({ ...S, [key]: list }); }
-  else if (act === 'flag') S[id] = el.checked;
+  else if (act === 'flag') { S[id] = el.checked; if (id === 'night') S.nightOff = {}; }
   else if (act === 'set') S = clean({ ...S, [id]: el.value === '' ? S[id] : el.value });
   else if (['time', 'weight', 'foilOn', 'foilOff'].includes(act)) {
     const o = { time: 'times', weight: 'weights' }[act] || act, next = { ...S[o] };
@@ -387,7 +480,8 @@ document.addEventListener('change', e => {
   }
   else if (act === 'method') {
     if (el.value) S.method[id] = el.value; else delete S.method[id];
-    if (!S.slow && DISHES.find(d => d.id === id).methods.find(m => m.id === el.value)?.needs) { S.slow = 1; toast('Slow cooker added to your kitchen'); }
+    const kit = DISHES.find(d => d.id === id).methods.find(m => m.id === el.value)?.needs;
+    if (kit && !S[kit]) { S[kit] = 1; toast(`${kit === 'slow' ? 'Slow cooker' : 'Air fryer'} added to your kitchen`); }
   }
   else if (act === 'place') { if (el.value) S.place[id] = el.value; else delete S.place[id]; }
   else if (act === 'sheet') { if (el.checked) picked.add(id); else picked.delete(id); }
@@ -398,10 +492,13 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   const el = e.target.closest('button[data-act]'); if (!el) return;
   const { act, id } = el.dataset;
-  if (act === 'tab') { tab = id; draw(); scrollTo(0, 0); return; }
+  if (act === 'tab') { held = null; tab = id; draw(); scrollTo(0, 0); return; }
   if (act === 'zoom') { const by = Number(el.dataset.by); return setZoom(by ? zoom * by : 1, el.closest('.zoom').nextElementSibling); }
   if (act === 'bump') S[id] += Number(el.dataset.by);
   else if (act === 'view') S.view = id;
+  else if (act === 'hold') held = held === id ? null : id;
+  else if (act === 'puthere') return place(held, id);
+  else if (act === 'unplace') { S.place = {}; S.method = {}; }
   else if (act === 'open') openDish = openDish === id ? null : id;
   else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.') || k.startsWith(id + '~')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) for (const k of Object.keys(o)) if (k === id || k.startsWith(id + '~')) delete o[k]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);

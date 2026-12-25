@@ -64,7 +64,7 @@ export function clean(raw) {
     times: obj(raw.times, v => num(v, 0, 900, undefined)),
     foilOn: obj(raw.foilOn, v => num(v, 0, 900, undefined)), foilOff: obj(raw.foilOff, v => num(v, 0, 900, undefined)),
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
-    place: obj(raw.place, v => (['oven', 'air'].includes(v) ? v : undefined)),
+    place: obj(raw.place, v => (['oven', 'air', 'oven0', 'oven1', 'oven2'].includes(v) ? v : undefined)),
     recipes: obj(raw.recipes, webLink),
     frozen: !!raw.frozen, have: obj(raw.have, flag), moves: obj(raw.moves, v => num(v, -3000, 3000, undefined)), after: obj(raw.after, flag), whom: obj(raw.whom, v => num(v, 0, 7, undefined)),
     done: obj(raw.done, flag), snooze: obj(raw.snooze, v => num(v, 0, 1e14, undefined)),
@@ -99,8 +99,38 @@ function customDish(c) {
 // A dish as it will be cooked. key keeps each method's own timings and ticks apart.
 function cooked(d, s) {
   const m = d.methods?.find(x => x.id === s.method[d.id]);
-  if (!m || (m.needs === 'slow' && !s.slow)) return { ...d, key: d.id, using: '', missing: m ? m.name : '' };
+  if (!m || (m.needs && !s[m.needs])) return { ...d, key: d.id, using: '', missing: m ? m.name : '' };
   return { ...d, key: `${d.id}~${m.id}`, using: m.id, method: m.name, steps: m.steps, ing: [...d.ing, ...(m.ing || [])] };
+}
+
+/* ---------- which places can cook a dish ---------- */
+
+// The step that decides where a dish is said to cook: one with an air fryer version, else the longest.
+const size = st => (typeof st.m === 'number' ? st.m : 999);
+export function homeStep(steps) {
+  const cook = steps.map((st, i) => ({ st, i })).filter(x => COOKING.includes(x.st.k) && !x.st.onlyNb);
+  return cook.find(x => x.st.af) || cook.sort((a, b) => size(b.st) - size(a.st))[0];
+}
+// Every place a dish has timings for, with the cooking method that goes with it. The current method comes first.
+export function placesFor(id, s) {
+  if (s.custom.some(c => c.id === id)) return ['oven', 'hob', 'slow'].map(place => ({ place }));
+  const d = DISHES.find(x => x.id === id), using = cooked(d, s).using;
+  return [{ id: '', steps: d.steps }, ...(d.methods || [])].sort((a, b) => (b.id === using) - (a.id === using)).flatMap(m => {
+    const h = homeStep(m.steps); if (!h) return [];
+    return [{ place: h.st.k, method: m.id }, ...(h.st.af ? [{ place: 'air', method: m.id }] : [])];
+  });
+}
+// Put a dish in a place: oven0 to oven2, hob, air, slow or micro. Adds the kit if there is none.
+export function putIn(s, id, box) {
+  const place = box.replace(/\d$/, ''), hit = placesFor(id, s).find(x => x.place === place);
+  if (!hit) return null;
+  const n = { ...s, place: { ...s.place }, method: { ...s.method } };
+  if (hit.method == null) n.custom = s.custom.map(c => (c.id === id ? { ...c, where: place } : c));
+  else if (hit.method) n.method[id] = hit.method; else delete n.method[id];
+  delete n.place[id];
+  if (place === 'oven') n.place[id] = s.ovens > 1 ? box : 'oven'; else if (place === 'air') n.place[id] = 'air';
+  if ((place === 'slow' || place === 'air') && !s[place]) n[place] = 1;
+  return n;
 }
 export const allDishes = s => [...DISHES.map(d => cooked(d, s)), ...s.custom.map(customDish)];
 export const chosen = s => allDishes(s).filter(d => d.custom || s.dishes[d.id]);
@@ -130,7 +160,19 @@ export function stepMinutes(d, i, s) {
 }
 
 export const canAhead = d => !!d.steps[0]?.nb;
-const isAhead = (d, s) => s.night && canAhead(d) && !s.nightOff[d.id];
+export const isAhead = (d, s) => s.night && canAhead(d) && !s.nightOff[d.id];
+// Move one dish's prep to the night before, or back to the day, leaving every other dish where it is.
+export function setAhead(s, id, on) {
+  const n = { ...s, nightOff: { ...s.nightOff } };
+  if (on) {
+    if (!s.night) n.nightOff = Object.fromEntries(allDishes(s).map(d => [d.id, true]));
+    n.night = true; delete n.nightOff[id];
+  } else {
+    n.nightOff[id] = true;
+    if (!chosen(n).some(d => isAhead(d, n))) { n.night = false; n.nightOff = {}; }
+  }
+  return n;
+}
 
 /* ---------- finding a free slot ---------- */
 
@@ -201,8 +243,12 @@ class Kitchen {
       const e = this.latest(end, e => Kitchen.peak(this.micro, e - mins, e) < 1);
       return e == null ? null : done(this.micro, 'Microwave', e, 1);
     }
-    const want = this.s.place[d.id], opts = [];
-    if (st.af && this.s.air && want !== 'oven' && (want === 'air' || !st.af.manual)) {
+    if (st.k === 'air') {
+      const u = Math.ceil(p / st.fit), e = this.latest(end, e => Kitchen.peak(this.air, e - mins, e) + u <= this.s.air);
+      return e == null ? null : { ...done(this.air, 'Air fryer', e, u), temp: st.temp, units: u };
+    }
+    const want = this.s.place[d.id], pin = Number(want?.[4] ?? -1), opts = [];
+    if (st.af && this.s.air && !want?.startsWith('oven') && (want === 'air' || !st.af.manual)) {
       const u = Math.ceil(p / st.af.fit), saved = mins - (st.m === 'weight' ? mins : st.m);
       const m = Math.max(5, st.af.m + saved);
       if (u <= this.s.air) {
@@ -213,6 +259,7 @@ class Kitchen {
     if (want !== 'air' || !opts.length) {
       const u = Math.min(OVEN_SPACE, st.u * Math.max(1, d.weight ? 1 : p / 8));
       this.ovens.forEach((list, i) => {
+        if (pin >= 0 && pin < this.ovens.length && i !== pin) return;
         const e = this.latest(end, e => this.ovenFits(list, { a: e - mins - PREHEAT, b: e, u, t: st.t }));
         if (e != null) opts.push({ e, m: mins, u, i });
       });
@@ -369,7 +416,7 @@ export function moveJob(s, p, key, list, to, person) {
   return out;
 }
 
-export const COOKING = ['oven', 'hob', 'slow', 'micro'];
+export const COOKING = ['oven', 'hob', 'slow', 'micro', 'air'];
 export const heat = (x, s) => (x.temp ? degrees(x.temp, s) : x.setting || '');
 export const degrees = (c, s) => (s.fan ? `${c}°C fan` : `${c + 20}°C`);
 
@@ -416,7 +463,7 @@ export function plan(s) {
       warnings.push(`${d.name} for this many people needs ${Math.ceil(portions(s) / af.fit)} air fryer compartments, so it is in the oven instead.`);
     }
   }
-  for (const d of dishes) if (d.missing) warnings.push(`${d.name} is set to “${d.missing}”, but there is no slow cooker in your kitchen, so the plan uses “${d.method}”.`);
+  for (const d of dishes) if (d.missing) warnings.push(`${d.name} is set to “${d.missing}”, but there is no ${s.slow ? 'air fryer' : 'slow cooker'} in your kitchen, so the plan uses “${d.method}”.`);
   // Something put on before bed does not count as the start of the day.
   const first = Math.min(...today.steps.filter(x => x.start >= 0 || !x.dish.steps.some(y => y.overnight)).map(x => x.start), main);
   if (first < 360) warnings.push(`The day starts at ${hhmm(first)}${first < 0 ? ' the day before' : ''}. Doing prep the night before, eating later or adding a cook would help.`);

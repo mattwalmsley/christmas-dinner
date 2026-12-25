@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, toFile, fromFile, jobsFor, team, personName } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, toFile, fromFile, placesFor, putIn, setAhead, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -147,7 +147,7 @@ test('turkey foil times default sensibly and can be changed', () => {
 
 test('every cooking method can be planned within the limits', () => {
   for (const d of DISHES.filter(d => d.methods)) for (const m of d.methods) for (const night of [false, true]) {
-    const s = { ...defaults(), dishes: { ...defaults().dishes, [d.id]: true }, method: { [d.id]: m.id }, slow: 1, ovens: 2, night };
+    const s = { ...defaults(), dishes: { ...defaults().dishes, [d.id]: true }, method: { [d.id]: m.id }, slow: 1, air: 2, ovens: 2, night };
     const p = plan(s); check(p, s);
     const used = [...p.day.steps, ...p.night.steps].filter(x => x.dish.id === d.id);
     assert.equal(used.some(x => x.k === 'slow'), m.needs === 'slow', `${d.id} ${m.id}`);
@@ -225,4 +225,28 @@ test('a microwaved pudding takes minutes and frees the hob', () => {
   assert.ok(hob.day.steps.some(y => y.name === 'Steam the Christmas pudding' && y.mins === 120));
   assert.ok(!p.day.steps.some(y => y.k === 'hob' && y.dish.id === 'xmaspud'));
   assert.deepEqual(p.warnings, []);
+});
+
+test('a dish can go in any place it has timings for', () => {
+  const base = everything(defaults());
+  for (const d of DISHES) for (const o of placesFor(d.id, base)) {
+    const s = clean(putIn({ ...base, dishes: { [d.id]: true }, adults: 4, ovens: 2, air: 4 }, d.id, o.place === 'oven' ? 'oven1' : o.place)), p = plan(s);
+    const where = { oven: 'Oven 2', hob: 'Hob', air: 'Air fryer', slow: 'Slow cooker', micro: 'Microwave' }[o.place];
+    assert.ok(p.day.steps.some(x => x.where === where), `${d.id} is not in ${where}`);
+    check(p, s);
+  }
+  const s = putIn(defaults(), 'ham', 'slow');
+  assert.equal(s.slow, 1); assert.equal(s.method.ham, 'high');
+  assert.equal(putIn(defaults(), 'turkey', 'micro'), null);
+  assert.deepEqual(putIn(putIn(defaults(), 'sprouts', 'air'), 'sprouts', 'hob').method, {});
+});
+
+test('one dish can move to the night before on its own, and back', () => {
+  const s = defaults(), a = clean(setAhead(s, 'pigs', true)), p = plan(a);
+  assert.deepEqual([...new Set(p.night.steps.map(x => x.dish.id))], ['pigs']);
+  assert.ok(!p.day.steps.some(x => x.name === 'Roll the sausages in bacon'));
+  const b = setAhead(setAhead(a, 'gravy', true), 'pigs', false);
+  assert.deepEqual([...new Set(plan(b).night.steps.map(x => x.dish.id))], ['gravy']);
+  const c = setAhead(b, 'gravy', false);
+  assert.equal(c.night, false); assert.deepEqual(plan(c).day.events.map(e => e.key), plan(s).day.events.map(e => e.key));
 });
