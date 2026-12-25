@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, jobsFor, team, personName } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, toFile, fromFile, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -207,4 +207,13 @@ test('jobs can be handed to someone else', () => {
   const q = plan(clean({ ...s, ...moveJob(s, p, job.key, jobsFor(p.day.events, 2), 0, 2) }));
   assert.equal(q.day.events.find(e => e.key === job.key).who, 2);
   assert.doesNotThrow(() => plan(clean({ ...s, cooks: 1, helpers: 0, whom: { [job.key]: 2 } })));
+});
+
+test('a saved file restores everything, and old plans roll forward', () => {
+  const s = clean({ ...defaults(), date: '2026-12-25', done: { 'd.turkey.0': true }, have: { 'butter|g': true }, moves: { 'd.pigs.0': -200 }, method: { ham: 'high' }, names: ['Matt'] });
+  const same = fromFile(toFile(s), new Date('2026-12-25T12:00'));
+  assert.deepEqual(same.plan, s); assert.equal(same.old, false);
+  const next = fromFile(toFile(s), new Date('2027-11-01T12:00')).plan;
+  assert.equal(next.date, '2027-12-25'); assert.deepEqual(next.done, {}); assert.deepEqual(next.moves, s.moves);
+  for (const bad of ['{}', 'hello', '{"app":"other","plan":{}}', 'null']) assert.throws(() => fromFile(bad));
 });

@@ -1,5 +1,5 @@
 import { CATEGORIES, DISHES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob, toFile, fromFile } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -358,6 +358,7 @@ function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.
 async function copy(text, ok) {
   try { await navigator.clipboard.writeText(text); toast(ok); } catch { window.prompt('Copy this:', text); }
 }
+const share = () => copy(`${location.origin}${location.pathname}#plan=${encode(S)}`, 'Link copied. Anyone who opens it gets this plan.');
 const flip = (o, id, on) => { if (on) o[id] = true; else delete o[id]; };
 
 async function keepAwake(on) {
@@ -420,7 +421,16 @@ document.addEventListener('click', e => {
   else if (act === 'print') return print(picked, bigType);
   else if (act === 'printshop') return print(new Set(['shopping']), false);
   else if (act === 'copyshop') return copy(shopping(S).map(g => [g.title, ...g.items.filter(i => !S.have[i.key]).map(i => `- ${i.name}${i.amount ? ` (${i.amount})` : ''}`)]).filter(g => g.length > 1).map(g => g.join('\n')).join('\n\n'), 'Shopping list copied');
-  else if (act === 'share') return copy(`${location.origin}${location.pathname}#plan=${encode(S)}`, 'Link copied. Anyone who opens it gets this plan.');
+  else if (act === 'files') return $('#files').showModal();
+  else if (act === 'closefiles') return $('#files').close();
+  else if (act === 'openfile') return $('#file').click();
+  else if (act === 'download') {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([toFile(S)], { type: 'application/json' }));
+    a.href = url; a.download = `christmas-dinner-${S.date.slice(0, 4)}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('#files').close(); toast('Plan downloaded'); return;
+  }
+  else if (act === 'share') { $('#files').close(); return share(); }
   redraw();
 });
 
@@ -437,6 +447,15 @@ document.addEventListener('submit', e => {
     draw(); $('#extra-item').value = '';
   }
   save();
+});
+
+$('#files').addEventListener('click', e => { if (e.target.id === 'files') e.target.close(); });
+$('#file').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  let got; try { got = fromFile(await file.text()); } catch { $('#files').close(); return toast('That file is not a saved Christmas dinner plan. Your plan has not changed.'); }
+  if (!confirm('Open this plan? It replaces the one on this device, including anything ticked off.')) return;
+  S = got.plan; openDish = null; $('#files').close(); save(); draw();
+  toast(got.old ? 'Plan opened, moved to the next Christmas with the ticks cleared' : 'Plan opened');
 });
 
 // Ctrl+P prints the chosen sheets rather than the screen.

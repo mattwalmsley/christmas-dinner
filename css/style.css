@@ -152,6 +152,7 @@ a { color: var(--green); font-weight: 600; } .link { display: grid; gap: 4px; pa
 #count { font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; color: var(--berry) !important; } #count:empty { display: none; }
 dialog { border: 0; border-radius: 18px; background: var(--card); color: var(--ink); padding: 28px; width: min(430px, calc(100vw - 32px)); text-align: center; }
 dialog::backdrop { background: rgb(5 15 11 / .6); } dialog .acts { justify-content: center; margin-top: 20px; }
+#files { text-align: left; } #files p { color: var(--soft); } .stack { display: grid; gap: 10px; margin-top: 18px; }
 .crk { display: flex; justify-content: center; height: 76px; animation: wobble 1.2s ease-in-out infinite; }
 .crk i { width: 140px; background: linear-gradient(90deg, #f2ae2e 0 8px, #b3203a 8px 38px, #f2ae2e 38px 44px, #b3203a 44px); clip-path: polygon(0 0, 24% 0, 30% 34%, 36% 0, 100% 0, 100% 100%, 36% 100%, 30% 66%, 24% 100%, 0 100%); transition: transform .45s cubic-bezier(.2, .9, .3, 1); }
 .crk i + i { transform: scaleX(-1); margin-left: -1px; }
@@ -164,7 +165,7 @@ dialog::backdrop { background: rgb(5 15 11 / .6); } dialog .acts { justify-conte
   .printing { grid-template-columns: minmax(0, 1fr); } .preview { padding: 10px; } .preview .sheet { padding: 18px 14px; }
   .tabs { position: fixed; inset: auto 0 0; border: 0; border-top: 1px solid var(--line); background: var(--card); padding-bottom: env(safe-area-inset-bottom); }
   .tabs .wrap { padding: 0; } .tabs button { flex: 1; padding: 15px 2px 13px; font-size: .9rem; border-bottom: 0; border-top: 3px solid transparent; }
-  .fun { margin-left: -10px; } #summary { margin-left: 0; width: 100%; order: 3; } .top-in { align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 4px; } .fun .quiet { font-size: .875rem; }
+  .fun { margin-left: -10px; } #summary { margin-left: 0; width: 100%; order: 3; } .top-in { align-items: center; justify-content: space-between; padding-top: 8px; padding-bottom: 4px; } .fun .quiet { font-size: .875rem; } .fun { flex-wrap: wrap; }
   main { padding-top: 16px !important; } .events li { grid-template-columns: 58px 1fr auto; } .wrap { padding: 0 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }

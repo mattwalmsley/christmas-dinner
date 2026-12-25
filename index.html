@@ -18,7 +18,7 @@
     <div class="wrap top-in">
       <h1>Christmas dinner</h1>
       <p id="summary" aria-live="polite"></p>
-      <div class="fun"><button type="button" class="quiet" id="snow" data-act="snow">Snow</button><button type="button" class="quiet" data-act="cracker">Pull a cracker</button></div>
+      <div class="fun"><button type="button" class="quiet" id="snow" data-act="snow">Snow</button><button type="button" class="quiet" data-act="cracker">Pull a cracker</button><button type="button" class="quiet" data-act="files">Save or open</button></div>
     </div>
     <div class="wrap"><div id="lights" role="img"></div></div>
   </header>
@@ -26,6 +26,17 @@
   <main class="wrap" id="view" tabindex="-1"><noscript>This planner needs JavaScript turned on.</noscript></main>
   <canvas id="sky" aria-hidden="true"></canvas>
   <dialog id="cracker" aria-label="Christmas cracker"></dialog>
+  <dialog id="files" aria-labelledby="files-title">
+    <h3 id="files-title">Save or open a plan</h3>
+    <p>A saved file holds everything: menu, kitchen, timings, moved jobs, shopping and ticks.</p>
+    <div class="stack">
+      <button type="button" class="btn" data-act="download">Download this plan</button>
+      <button type="button" class="btn alt" data-act="openfile">Open a saved plan</button>
+      <button type="button" class="btn alt" data-act="share">Copy link to share</button>
+      <button type="button" class="quiet" data-act="closefiles">Close</button>
+    </div>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </dialog>
   <div id="toast" role="status"></div>
 </div>
 <div id="paper"></div>

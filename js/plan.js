@@ -545,6 +545,17 @@ export function shopping(s) {
     items: items.filter(i => i.aisle === id).sort((a, b) => a.name.localeCompare(b.name)) })).filter(g => g.items.length);
 }
 
+/* ---------- saved files ---------- */
+
+export const toFile = s => JSON.stringify({ app: 'christmas-dinner', version: 1, plan: s }, null, 2);
+// Opening last year's plan keeps the menu, kitchen and timings but starts the day afresh.
+export function fromFile(text, now = new Date()) {
+  const raw = JSON.parse(text);
+  if (raw?.app !== 'christmas-dinner' || !raw.plan) throw new Error('not a saved plan');
+  const s = clean(raw.plan), old = new Date(`${s.date}T23:59`) < now;
+  return old ? { plan: { ...s, date: christmas(now), done: {}, snooze: {}, have: {} }, old } : { plan: s, old };
+}
+
 /* ---------- share links ---------- */
 
 export function encode(s) {
