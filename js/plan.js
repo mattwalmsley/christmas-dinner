@@ -16,7 +16,7 @@ export const defaults = () => ({
   dishes: Object.fromEntries(DISHES.filter(d => d.on).map(d => [d.id, true])),
   custom: [], adults: 8, kids: 0,
   date: christmas(), serve: '13:45', starterGap: 30, pudGap: 60,
-  ovens: 1, rings: 4, air: 0, cooks: 1, names: ['', '', '', ''], view: 'all', fan: true,
+  ovens: 1, rings: 4, air: 0, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
   times: {}, weights: {}, place: {}, recipes: {}, frozen: false,
   have: {}, extras: [], done: {},
@@ -34,6 +34,7 @@ export function webLink(v) {
   try { const u = new URL(String(v).trim()); return /^https?:$/.test(u.protocol) && u.href.length < 500 ? u.href : undefined; } catch { return undefined; }
 }
 const flag = v => (v ? true : undefined);
+const four = a => Array.from({ length: 4 }, (_, i) => str(Array.isArray(a) ? a[i] : '', 20).trim());
 const clock = (s, d) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : d);
 
 // Shared links and old saves are untrusted, so everything is rebuilt field by field.
@@ -56,8 +57,8 @@ export function clean(raw) {
     starterGap: num(raw.starterGap, 10, 120, 30), pudGap: num(raw.pudGap, 10, 240, 60),
     ovens: num(raw.ovens, 1, 3, 1), rings: num(raw.rings, 1, 8, 4),
     air: num(raw.air, 0, 4, 0), cooks: num(raw.cooks, 1, 4, 1), fan: raw.fan !== false,
-    names: Array.from({ length: 4 }, (_, i) => str(Array.isArray(raw.names) ? raw.names[i] : '', 20).trim()),
-    view: ['all', 'split', '0', '1', '2', '3'].includes(raw.view) ? raw.view : 'all',
+    names: four(raw.names), helperNames: four(raw.helperNames), helpers: num(raw.helpers, 0, 4, 0),
+    view: ['all', 'split', ...'01234567'].includes(raw.view) ? raw.view : 'all',
     night: !!raw.night, nightStart: clock(raw.nightStart, d.nightStart), nightOff: obj(raw.nightOff, flag),
     times: obj(raw.times, v => num(v, 0, 900, undefined)),
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
@@ -68,7 +69,9 @@ export function clean(raw) {
   };
 }
 
-export const cookName = (s, i) => s.names[i] || `Cook ${i + 1}`;
+// People are numbered cooks first, then helpers.
+export const team = s => s.cooks + s.helpers;
+export const personName = (s, i) => (i < s.cooks ? s.names[i] || `Cook ${i + 1}` : s.helperNames[i - s.cooks] || `Helper ${i - s.cooks + 1}`);
 export const portions = s => s.adults + s.kids * 0.5;
 export const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 export const hhmm = m => {
@@ -118,7 +121,7 @@ class Kitchen {
   constructor(s) {
     this.s = s;
     this.ovens = Array.from({ length: s.ovens }, () => []);
-    this.hob = []; this.air = []; this.hands = [];
+    this.hob = []; this.air = []; this.hands = []; this.help = [];
   }
 
   // Most of `list` in use at any moment between a and b.
@@ -162,8 +165,9 @@ class Kitchen {
     };
     if (st.k === 'rest' || mins === 0) return { start: end - mins, end, where: '' };
     if (st.k === 'prep') {
-      const e = this.latest(end, e => Kitchen.peak(this.hands, e - mins, e) < this.s.cooks);
-      return e == null ? null : done(this.hands, 'Prep', e, 1);
+      const [list, n] = st.help && this.s.helpers ? [this.help, this.s.helpers] : [this.hands, this.s.cooks];
+      const e = this.latest(end, e => Kitchen.peak(list, e - mins, e) < n);
+      return e == null ? null : done(list, st.help ? 'Table' : 'Prep', e, 1);
     }
     if (st.k === 'hob') {
       const e = this.latest(end, e => Kitchen.peak(this.hob, e - mins, e) < this.s.rings);
@@ -232,7 +236,7 @@ function run(chains, s, clearAt) {
       const hold = st.hold ?? (st.k === 'prep' ? 600 : 15);
       if (st.k !== 'prep') cost += wait * 0.1;
       if (wait > hold) { cost += (wait - hold) * 10 + 50; waits.push({ d, st, wait }); }
-      const row = { ...got, dish: d, idx, k: st.k, name: st.n, note: st.d, mins: got.end - got.start, wait, stretch: st.stretch };
+      const row = { ...got, dish: d, idx, k: st.k, name: st.n, note: st.d, help: !!st.help, mins: got.end - got.start, wait, stretch: st.stretch };
       // A rest starts the moment the thing comes out, so any slack becomes extra resting.
       if (after?.stretch) { after.start = got.end; after.mins = after.end - after.start; }
       steps.push(row);
@@ -271,7 +275,7 @@ export function plan(s) {
   const dishes = chosen(s), sit = toMin(s.serve);
   const hasStarter = dishes.some(d => d.cat === 'starter');
   const main = sit + (hasStarter ? s.starterGap : 0), pud = main + s.pudGap;
-  const deadline = d => (d.cat === 'starter' ? sit - 5 : d.cat === 'pud' ? pud - 5 : main - 5);
+  const deadline = d => (d.ends === 'after' ? (dishes.some(x => x.cat === 'pud') ? pud - 5 : main + 60) : d.ends ? main - d.ends : d.cat === 'starter' ? sit - 5 : d.cat === 'pud' ? pud - 5 : main - 5);
   const eve = [], day = [], stores = [];
 
   for (const d of dishes) {
@@ -339,7 +343,7 @@ function events(p, s, meal) {
     const id = `${x.dish.id}.${x.idx}`;
     const cook = x.k === 'oven' || x.k === 'hob';
     const where = x.where === 'Air fryer' ? `Air fryer (${x.units})` : x.where;
-    add(x.start, x.name, { where, temp: x.temp ? degrees(x.temp, s) : '', mins: x.mins, note: x.note || '', key: id, dish: x.dish,
+    add(x.start, x.name, { where, temp: x.temp ? degrees(x.temp, s) : '', mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help,
       kind: x.k === 'prep' ? 'prep' : x.k === 'rest' ? 'rest' : 'cook', big: cook || x.k === 'rest' });
     const follows = p.steps.some(y => y.dish === x.dish && y.idx > x.idx && y.start === x.end);
     if (cook && !follows) {
@@ -352,7 +356,7 @@ function events(p, s, meal) {
   if (meal) {
     const { sit, main, pud, dishes, hasStarter } = meal;
     if (dishes.some(d => ['main', 'trim', 'veg'].includes(d.cat))) {
-      add(main - 15, 'Warm the plates and serving dishes', { key: 'plates' });
+      add(main - 15, 'Warm the plates and serving dishes', { key: 'plates', help: true });
       add(main - 5, 'Dish up', { key: 'dishup', order: 8, big: true });
     }
     if (hasStarter) add(sit, 'Serve the starter', { kind: 'serve', key: 'serve1', order: 9, big: true });
@@ -367,18 +371,19 @@ function events(p, s, meal) {
   }
   for (const e of out) e.key = (meal ? 'd.' : 'n.') + e.key;
   out.sort((a, b) => a.t - b.t || a.order - b.order);
-  assign(out, p.steps, s.cooks);
+  assign(out, p.steps, s);
   return out;
 }
 
 // Give every job to someone. who: a cook's number, or -1 for all hands.
-function assign(list, steps, cooks) {
-  const busy = Array.from({ length: cooks }, () => []), load = Array(cooks).fill(0), quick = Array(cooks).fill(0), owner = {};
-  const all = [...busy.keys()];
+function assign(list, steps, s) {
+  const n = team(s), busy = Array.from({ length: n }, () => []), load = Array(n).fill(0), quick = Array(n).fill(0), owner = {};
+  // Helpers only ever get non-cooking jobs, and take all of those off the cooks.
+  const able = e => [...busy.keys()].filter(i => (e.help && s.helpers ? i >= s.cooks : i < s.cooks));
   // Prep first: it ties someone up, and there is never more of it at once than there are cooks.
   for (const e of list.filter(e => e.kind === 'prep')) {
     const end = e.t + e.mins;
-    const free = all.filter(i => busy[i].every(([a, b]) => b <= e.t || a >= end));
+    const free = able(e).filter(i => busy[i].every(([a, b]) => b <= e.t || a >= end));
     const who = free.sort((a, b) => load[a] - load[b] || a - b)[0];
     busy[who].push([e.t, end]); load[who] += e.mins; owner[e.dish.id] = who; e.who = who;
     const st = steps.find(x => x.dish === e.dish && x.k === 'prep' && x.name === e.text); if (st) st.who = who;
@@ -388,7 +393,7 @@ function assign(list, steps, cooks) {
     if (e.kind === 'serve' || e.key.endsWith('.dishup')) { e.who = -1; continue; }
     const dish = (e.dish || e.items?.[0].dish)?.id;
     const score = i => (busy[i].some(([a, b]) => a < e.t && b > e.t) ? 100 : 0) + (owner[dish] === i ? 0 : 1.5) + quick[i] * 0.5;
-    const who = [...all].sort((a, b) => score(a) - score(b) || a - b)[0];
+    const who = able(e).sort((a, b) => score(a) - score(b) || a - b)[0];
     quick[who] += 1; e.who = who; if (dish && owner[dish] == null) owner[dish] = who;
   }
 }

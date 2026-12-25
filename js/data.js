@@ -11,7 +11,9 @@
 //   af    air fryer version: m minutes, t Celsius, fit = people fed per compartment
 //   hold  minutes it can wait afterwards before it suffers
 //   late  must be done just before the next step rather than well ahead
+//   (a dish can also have ends: minutes before the main course, or 'after' the main course)
 //   onlyNb  only needed if the earlier steps were done the night before
+//   help  a non-cooking job, given to a helper when there is one
 //   stretch a rest that starts as soon as the previous step ends
 
 export const AISLES = {
@@ -23,7 +25,7 @@ export const AISLES = {
 export const CATEGORIES = [
   ['main', 'Mains'], ['trim', 'Trimmings'], ['veg', 'Potatoes and veg'],
   ['sauce', 'Gravy and sauces'], ['starter', 'Starters'], ['pud', 'Puddings and after'],
-  ['table', 'Table'],
+  ['table', 'Table and helping out'],
 ];
 
 const poultry = kg => 20 * kg + (kg < 4 ? 70 : 90);
@@ -201,9 +203,21 @@ export const DISHES = [
     ] },
   { id: 'cheese', name: 'Cheeseboard', cat: 'pud', veg: true,
     ing: ['Cheese selection|60|g|chill', 'Crackers for cheese|25|g|cup', 'Grapes|40|g|veg', 'Chutney|0||check'],
-    steps: [{ k: 'prep', n: 'Lay out the cheeseboard', m: 10, hold: 180, d: 'Out of the fridge at least an hour before eating.' }] },
+    steps: [{ k: 'prep', n: 'Lay out the cheeseboard', m: 10, help: true, hold: 180, d: 'Out of the fridge at least an hour before eating.' }] },
 
   { id: 'table', name: 'Lay the table', cat: 'table', on: true,
     ing: ['Christmas crackers|1||table', 'Napkins|1||table'],
-    steps: [{ k: 'prep', n: 'Lay the table', m: 15, nb: 'Leave it set, with serving spoons and dishes out.' }] },
+    steps: [{ k: 'prep', n: 'Lay the table', m: 15, help: true, nb: 'Leave it set, with serving spoons and dishes out.' }] },
+  { id: 'drinks', name: 'Drinks', cat: 'table',
+    ing: ['Sparkling wine|0.2|bottles|drink', 'Soft drinks|0||check', 'Ice|0||check'],
+    steps: [
+      { k: 'prep', n: 'Put the drinks in to chill', m: 5, help: true, nb: 'Leave them in the fridge, or somewhere cold outside.' },
+      { k: 'prep', n: 'Open and pour the drinks', m: 10, help: true, late: true, hold: 20 },
+    ] },
+  { id: 'tidy', name: 'Wash up as you go', cat: 'table', ends: 35,
+    ing: ['Washing-up liquid|0||check', 'Bin bags|0||check'],
+    steps: [{ k: 'prep', n: 'Wash up and clear the worktops', m: 20, help: true, late: true, hold: 60, d: 'Makes room for carving and dishing up.' }] },
+  { id: 'clear', name: 'Clear the table after mains', cat: 'table', ends: 'after',
+    ing: ['Dishwasher tablets|0||check', 'Food boxes for leftovers|0||check'],
+    steps: [{ k: 'prep', n: 'Clear the table and put leftovers away', m: 15, help: true, late: true, hold: 30, d: 'Cool leftovers and get them in the fridge within two hours.' }] },
 ];

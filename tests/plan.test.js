@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, jobsFor } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -11,7 +11,7 @@ function check(p, s) {
     const all = part.steps;
     for (const t of new Set(all.map(x => x.start))) {
       const now = all.filter(x => x.start <= t && x.end > t);
-      assert.ok(now.filter(x => x.k === 'prep').length <= s.cooks, `too many cooks at ${hhmm(t)}`);
+      assert.ok(now.filter(x => x.k === 'prep' && !(x.help && s.helpers)).length <= s.cooks, `too many cooks at ${hhmm(t)}`);
       assert.ok(now.filter(x => x.k === 'hob').length <= s.rings, `too many rings at ${hhmm(t)}`);
       assert.ok(now.filter(x => x.where === 'Air fryer').reduce((n, x) => n + x.units, 0) <= s.air, 'air fryer overfull');
       for (let o = 0; o < s.ovens; o++) {
@@ -106,18 +106,29 @@ test('custom dishes are scheduled, and an empty menu does not break', () => {
 });
 
 test('every job has a person, and nobody preps two things at once', () => {
-  for (const cooks of [1, 2, 3, 4]) for (const night of [false, true]) {
-    const s = { ...everything(defaults()), cooks, night, ovens: 2 }, p = plan(s);
+  for (const cooks of [1, 2, 3, 4]) for (const helpers of [0, 1, 2]) for (const night of [false, true]) {
+    const s = { ...everything(defaults()), cooks, helpers, night, ovens: 2 }, p = plan(s);
     for (const part of [p.day, p.night]) {
       const seen = new Set();
-      for (let i = 0; i < cooks; i++) {
+      for (let i = 0; i < team(s); i++) {
         const mine = jobsFor(part.events, i), prep = mine.filter(e => e.kind === 'prep');
         mine.forEach(e => seen.add(e.key));
         prep.slice(1).forEach((e, n) => assert.ok(prep[n].t + prep[n].mins <= e.t, `cook ${i} is double-booked at ${hhmm(e.t)}`));
-        if (part.events.length) assert.ok(prep.length, `cook ${i} has nothing to do`);
+        if (part.events.length) if (i < cooks) assert.ok(prep.length, `cook ${i} has nothing to do`);
       }
       assert.equal(seen.size, part.events.length);
       part.steps.filter(x => x.k === 'prep').forEach(x => assert.ok(x.who >= 0));
     }
   }
+});
+
+test('helpers get the non-cooking jobs and nothing else', () => {
+  const s = clean({ ...defaults(), dishes: { ...defaults().dishes, drinks: true, tidy: true, clear: true }, cooks: 2, helpers: 1, names: ['Matt'], helperNames: ['Gran'] });
+  const p = plan(s), helped = p.day.events.filter(e => e.who === 2), names = helped.map(e => e.text);
+  assert.ok(helped.every(e => e.help));
+  assert.ok(p.day.events.filter(e => e.help).every(e => e.who === 2));
+  for (const n of ['Lay the table', 'Warm the plates and serving dishes', 'Open and pour the drinks']) assert.ok(names.includes(n), n);
+  assert.equal(p.day.steps.find(x => x.dish.id === 'clear').end, p.main + 60);
+  assert.deepEqual([0, 1, 2].map(i => personName(s, i)), ['Matt', 'Cook 2', 'Gran']);
+  assert.ok(plan({ ...s, helpers: 0 }).day.events.every(e => e.who < 2));
 });

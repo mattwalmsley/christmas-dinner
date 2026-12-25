@@ -1,5 +1,5 @@
 import { CATEGORIES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, canAhead, hhmm, duration, degrees, amount, encode, decode, cookName, jobsFor } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -58,7 +58,7 @@ function menuView() {
 
 function dishRow(d) {
   const on = d.custom || S.dishes[d.id], open = on && openDish === d.id;
-  const tags = [d.weight && on ? `${weightOf(d, S)} kg` : '', d.veg ? 'Vegetarian' : '', canAhead(d) ? 'Can start the night before' : ''].filter(Boolean).map((t, i) => (i ? t.toLowerCase() : t)).join(', ');
+  const tags = [d.weight && on ? `${weightOf(d, S)} kg` : '', d.veg ? 'Vegetarian' : '', canAhead(d) ? 'Can start the night before' : '', d.steps.every(x => x.help) ? 'Suits a helper' : ''].filter(Boolean).map((t, i) => (i ? t.toLowerCase() : t)).join(', ');
   return `<li class="dish ${on ? 'on' : ''}">${d.custom ? `<div class="check own"><span class="lbl">${esc(d.name)}<small>${tags}</small></span></div>` : check('dish', d.id, on, esc(d.name), tags)}
     ${on ? `<button type="button" class="quiet" id="open-${d.id}" data-act="open" data-id="${d.id}" aria-expanded="${!!open}" aria-label="Details for ${esc(d.name)}">Details</button>` : ''}
     ${open ? details(d) : ''}</li>`;
@@ -78,6 +78,7 @@ function details(d) {
 }
 
 /* ---------- kitchen ---------- */
+const names = (key, n, role) => (n ? `<div class="names">${Array.from({ length: n }, (_, i) => `<label><span>${role} ${n > 1 ? i + 1 : ''}</span><input id="${key}-${i}" data-act="name" data-id="${key}.${i}" maxlength="20" value="${esc(S[key][i])}" placeholder="Name" autocomplete="off"></label>`).join('')}</div>` : '');
 function kitchenView(p) {
   const ahead = p.dishes.filter(canAhead);
   return `<section class="intro"><h2>When, and what with?</h2><p>The plan only uses the ovens, rings and hands you say you have.</p></section>
@@ -85,9 +86,11 @@ function kitchenView(p) {
     <section class="panel"><h3>Time</h3>${input('date', 'Date', 'date', 'required')}${input('serve', 'Sit down at', 'time', 'required')}
       ${p.hasStarter ? input('starterGap', 'Minutes from starter to main', 'number', 'min="10" max="120" step="5" inputmode="numeric"') : ''}
       ${p.hasPud ? input('pudGap', 'Minutes from main to pudding', 'number', 'min="10" max="240" step="5" inputmode="numeric"') : ''}</section>
-    <section class="panel"><h3>Kitchen</h3>${stepper('ovens', 'Ovens', 1, 3)}${stepper('rings', 'Hob rings', 1, 8)}${stepper('air', 'Air fryer compartments', 0, 4)}${stepper('cooks', 'People cooking', 1, 4)}
-      ${S.cooks > 1 ? `<div class="names">${Array.from({ length: S.cooks }, (_, i) => `<label><span>Cook ${i + 1}</span><input id="name-${i}" data-act="name" data-id="${i}" maxlength="20" value="${esc(S.names[i] || '')}" placeholder="Name" autocomplete="off"></label>`).join('')}</div>` : ''}
+    <section class="panel"><h3>Kitchen</h3>${stepper('ovens', 'Ovens', 1, 3)}${stepper('rings', 'Hob rings', 1, 8)}${stepper('air', 'Air fryer compartments', 0, 4)}
       ${toggle('fan', 'Show fan oven temperatures', 'Turn off for a conventional oven')}</section>
+    <section class="panel"><h3>People</h3>${stepper('cooks', 'Cooking', 1, 4, 'Prep, oven and hob')}${names('names', S.cooks, 'Cook')}
+      ${stepper('helpers', 'Helping, not cooking', 0, 4, 'Table, drinks, plates and washing up')}${names('helperNames', S.helpers, 'Helper')}
+      ${S.helpers ? '<p class="small">Add jobs for helpers under “Table and helping out” on the menu.</p>' : ''}</section>
     <section class="panel"><h3>The night before</h3>${toggle('night', 'Prepare ahead', 'Rolls, chops and simmers what it can the evening before')}
       ${S.night ? input('nightStart', 'Start at', 'time', 'required') + `<fieldset><legend>Prepare these ahead</legend>${ahead.map(d => check('ahead', d.id, !S.nightOff[d.id], esc(d.name), esc(d.steps.filter(x => x.nb).at(-1).nb))).join('') || '<p class="small">Nothing on your menu can be made ahead.</p>'}</fieldset>` : ''}</section>
     ${p.dishes.some(d => d.poultry) ? `<section class="panel"><h3>Turkey</h3>${toggle('frozen', 'It is frozen', 'Works out when to start defrosting')}${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge by <b>${when(S.date, t.at)}</b>. That allows 12 hours per kg.</p>`).join('')}</section>` : ''}
@@ -96,10 +99,10 @@ function kitchenView(p) {
 
 /* ---------- plan ---------- */
 function board(part) {
-  const steps = part.steps.filter(x => x.where && x.mins).map(x => (x.k === 'prep' && S.cooks > 1 ? { ...x, where: cookName(S, x.who), cook: x.who } : x));
+  const steps = part.steps.filter(x => x.where && x.mins).map(x => (x.k === 'prep' && team(S) > 1 ? { ...x, where: personName(S, x.who), cook: x.who } : x));
   if (!steps.length) return '';
   const from = Math.floor(Math.min(...steps.map(x => x.start)) / 60) * 60, to = Math.ceil(Math.max(...steps.map(x => x.end)) / 60) * 60;
-  const span = to - from, hands = S.cooks > 1 ? Array.from({ length: S.cooks }, (_, i) => cookName(S, i)) : ['Prep'], lanes = [...hands, ...[...new Set(steps.filter(x => x.k !== 'prep').map(x => x.where))].sort((a, b) => (a === 'Hob') - (b === 'Hob') || b.localeCompare(a, 'en', { numeric: true }) * (a.startsWith('Oven') && b.startsWith('Oven') ? -1 : 1))];
+  const span = to - from, hands = team(S) > 1 ? Array.from({ length: team(S) }, (_, i) => personName(S, i)) : ['Prep'], lanes = [...hands, ...[...new Set(steps.filter(x => x.k !== 'prep').map(x => x.where))].sort((a, b) => (a === 'Hob') - (b === 'Hob') || b.localeCompare(a, 'en', { numeric: true }) * (a.startsWith('Oven') && b.startsWith('Oven') ? -1 : 1))];
   const hours = Array.from({ length: span / 60 }, (_, i) => from + i * 60);
   return `<div class="board" tabindex="0" role="img" aria-label="Chart of when each appliance is in use. The same times are listed below."><div class="board-in" style="--w:${span / 60 * 116}px">
     <div class="hours"><b></b><div>${hours.map(h => `<span style="left:${(h - from) / span * 100}%">${hhmm(h)}</span>`).join('')}</div></div>
@@ -117,31 +120,31 @@ function list(events, nextKey, uid = '') {
   let last = null;
   return `<ol class="events">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
-    const meta = [S.cooks > 1 && !uid ? (e.who < 0 ? 'Everyone' : cookName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
+    const meta = [team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
     return `<li class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}</li>`;
   }).join('')}</ol>`;
 }
 
 // Which list is showing: 'all', 'split', or one cook's number.
-const viewing = () => (S.cooks > 1 && (S.view === 'split' || Number(S.view) < S.cooks) ? S.view : 'all');
+const viewing = () => (team(S) > 1 && (S.view === 'split' || Number(S.view) < team(S)) ? S.view : 'all');
 function lists(events, nextOf) {
   const v = viewing();
   if (v === 'all') return list(events, nextOf(-1)?.key);
-  const who = v === 'split' ? Array.from({ length: S.cooks }, (_, i) => i) : [Number(v)];
-  return `<div class="people">${who.map(i => `<div>${v === 'split' ? `<h4>${esc(cookName(S, i))}</h4>` : ''}${list(jobsFor(events, i), nextOf(i)?.key, `-p${i}`)}</div>`).join('')}</div>`;
+  const who = v === 'split' ? Array.from({ length: team(S) }, (_, i) => i) : [Number(v)];
+  return `<div class="people">${who.map(i => `<div>${v === 'split' ? `<h4>${esc(personName(S, i))}</h4>` : ''}${list(jobsFor(events, i), nextOf(i)?.key, `-p${i}`)}</div>`).join('')}</div>`;
 }
 
 function planView(p) {
   if (!p.dishes.length) return empty();
   const all = [...p.night.events, ...p.day.events], v = viewing();
   const nextOf = i => (follow ? (i < 0 ? all : jobsFor(all, i)).find(e => !S.done[e.key]) : null);
-  const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: S.cooks }, (_, i) => i) : [Number(v)];
-  const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: S.cooks }, (_, i) => [String(i), `Just ${cookName(S, i)}`])];
+  const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: team(S) }, (_, i) => i) : [Number(v)];
+  const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: team(S) }, (_, i) => [String(i), `Just ${personName(S, i)}`])];
   return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off as you go to light the fairy lights.</p><p id="count"></p>
     <div class="acts"><button type="button" class="btn" id="follow" data-act="follow" aria-pressed="${follow}">${follow ? 'Stop cooking mode' : 'Start cooking mode'}</button><button type="button" class="btn alt" data-act="tab" data-id="print">Print the plan</button><button type="button" class="btn alt" data-act="share">Copy link to share</button></div>
-    ${S.cooks > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
+    ${team(S) > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
     ${follow ? `<div class="cards">${cards.map(i => {
-      const next = nextOf(i), name = i < 0 ? (next && S.cooks > 1 ? (next.who < 0 ? 'Everyone' : cookName(S, next.who)) : '') : cookName(S, i);
+      const next = nextOf(i), name = i < 0 ? (next && team(S) > 1 ? (next.who < 0 ? 'Everyone' : personName(S, next.who)) : '') : personName(S, i);
       return `<div class="now"><small>${name ? `${esc(name)}: ` : ''}${next ? 'next job' : 'all done'}</small><strong>${next ? `${hhmm(next.t)} ${esc(next.text)}` : 'Merry Christmas'}</strong>${next ? `<button type="button" class="btn" id="tick-${i}" data-act="tick" data-id="${esc(next.key)}">Done, show the next</button>` : ''}</div>`;
     }).join('')}</div>` : ''}</section>
     ${p.warnings.length ? `<section class="warn"><h3>Worth a look</h3><ul>${p.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
@@ -245,7 +248,7 @@ document.addEventListener('change', e => {
   else if (act === 'done') { flip(S.done, id, el.checked); if (el.checked) ticked(id, el.nextElementSibling); }
   else if (act === 'have') flip(S.have, id, el.checked);
   else if (act === 'ahead') flip(S.nightOff, id, !el.checked);
-  else if (act === 'name') { const names = [...S.names]; names[id] = el.value; S = clean({ ...S, names }); }
+  else if (act === 'name') { const [key, i] = id.split('.'), list = [...S[key]]; list[i] = el.value; S = clean({ ...S, [key]: list }); }
   else if (act === 'flag') S[id] = el.checked;
   else if (act === 'set') S = clean({ ...S, [id]: el.value === '' ? S[id] : el.value });
   else if (act === 'time' || act === 'weight') {

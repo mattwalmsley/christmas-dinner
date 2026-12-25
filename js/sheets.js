@@ -1,5 +1,5 @@
 // The printable sheets. Each returns HTML for one section of paper.
-import { hhmm, duration, degrees, weightOf, cookName, jobsFor } from './plan.js';
+import { hhmm, duration, degrees, weightOf, personName, team, jobsFor } from './plan.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const people = s => `${s.adults} adult${s.adults === 1 ? '' : 's'}${s.kids ? ` and ${s.kids} ${s.kids === 1 ? 'child' : 'children'}` : ''}`;
@@ -18,7 +18,7 @@ function byTime(events, row) {
 }
 
 const jobs = (events, s) => `<table class="run"><thead><tr><th>Time</th><th>Job</th>${s ? '<th>Who</th>' : ''}<th>Where</th><th>For</th></tr></thead><tbody>${
-  byTime(events, (e, t) => `<tr class="${e.kind}${t ? ' new' : ''}"><td class="t">${t}</td><td><div class="job">${box}<div><b>${esc(e.text)}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</div></div></td>${s ? `<td class="who">${esc(e.who < 0 ? 'Everyone' : cookName(s, e.who))}</td>` : ''}<td>${esc(e.where)}${e.temp ? `<br>${esc(e.temp)}` : ''}</td><td>${e.mins ? duration(e.mins) : ''}</td></tr>`)
+  byTime(events, (e, t) => `<tr class="${e.kind}${t ? ' new' : ''}"><td class="t">${t}</td><td><div class="job">${box}<div><b>${esc(e.text)}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</div></div></td>${s ? `<td class="who">${esc(e.who < 0 ? 'Everyone' : personName(s, e.who))}</td>` : ''}<td>${esc(e.where)}${e.temp ? `<br>${esc(e.temp)}` : ''}</td><td>${e.mins ? duration(e.mins) : ''}</td></tr>`)
 }</tbody></table>`;
 
 export const SHEETS = [
@@ -41,17 +41,17 @@ export const SHEETS = [
         `<tr class="${e.kind}${t ? ' new' : ''}"><td class="t">${t}</td><td>${esc(e.text)}${e.temp ? ` <i>${esc(e.temp)}</i>` : ''}</td></tr>`)}</tbody></table>`);
     } },
   { id: 'run', name: 'Full running order', about: 'Every job on the day, with times, temperatures and notes.',
-    html: (s, p) => sheet('', head('Running order', `${longDate(s.date)}, for ${people(s)}, eating at ${s.serve}`) + jobs(p.day.events, s.cooks > 1 ? s : null)) },
+    html: (s, p) => sheet('', head('Running order', `${longDate(s.date)}, for ${people(s)}, eating at ${s.serve}`) + jobs(p.day.events, team(s) > 1 ? s : null)) },
   { id: 'people', name: 'One sheet per person', about: 'Each cook gets a page with only their own jobs.',
-    when: (p, s) => s.cooks > 1,
-    html: (s, p) => Array.from({ length: s.cooks }, (_, i) => {
+    when: (p, s) => team(s) > 1,
+    html: (s, p) => Array.from({ length: team(s) }, (_, i) => {
       const eve = jobsFor(p.night.events, i);
-      return sheet('tight', head(cookName(s, i), `${longDate(s.date)}, eating at ${s.serve}`)
+      return sheet('tight', head(personName(s, i), `${longDate(s.date)}, eating at ${s.serve}`)
         + (eve.length ? `<h3>The night before</h3>${jobs(eve)}<h3>On the day</h3>` : '') + jobs(jobsFor(p.day.events, i)));
     }).join('') },
   { id: 'night', name: 'Night-before list', about: 'What to do the evening before and how to store it.',
     when: p => p.night.events.length > 0,
-    html: (s, p) => sheet('', head('The night before', `${longDate(s.date, -1)}, from ${s.nightStart}`) + jobs(p.night.events, s.cooks > 1 ? s : null)
+    html: (s, p) => sheet('', head('The night before', `${longDate(s.date, -1)}, from ${s.nightStart}`) + jobs(p.night.events, team(s) > 1 ? s : null)
       + `<h3>How to store it</h3><ul class="plain">${p.stores.map(x => `<li>${box}<span><b>${esc(x.dish.name)}.</b> ${esc(x.text)}</span></li>`).join('')}</ul>`) },
   { id: 'appliance', name: 'Oven and hob sheet', about: 'What goes where, so helpers can look after one thing each.',
     html: (s, p) => {

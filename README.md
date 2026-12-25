@@ -5,7 +5,7 @@ Cooking Christmas dinner made fun and easy: https://mattwalmsley.github.io/chris
 A website that plans Christmas dinner. Tick your dishes, say when you want to eat and what kitchen you have, and it gives you:
 
 - a shopping list scaled to your guests, with quantities merged across dishes
-- a running order worked backwards from sitting down, sharing out ovens, hob rings, air fryer compartments and cooks
+- a running order worked backwards from sitting down, sharing out ovens, hob rings, air fryer compartments, named cooks and helpers
 - a night-before list, with how to store each thing
 - printable sheets: shopping list, fridge door sheet, running order, night-before list, oven and hob sheet, dish cards
 
