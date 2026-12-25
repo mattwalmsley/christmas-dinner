@@ -1,5 +1,5 @@
 import { CATEGORIES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -64,12 +64,19 @@ function dishRow(d) {
     ${open ? details(d) : ''}</li>`;
 }
 
+function foilFields(d, i) {
+  const f = foilTimes(d, i, S);
+  const one = (act, label, v) => `<label class="field"><span>${label}</span><span class="mins"><input type="number" id="${act}-${d.id}" data-act="${act}" data-id="${d.id}" min="0" max="900" step="5" inputmode="numeric" value="${v}"> min</span></label>`;
+  return `${one('foilOn', 'Roast under foil', f.on)}${one('foilOff', 'Roast with the foil off', f.off)}
+    <p class="small">${duration(f.on + f.off)} in the oven. ${f.on + f.off === f.guide ? 'That matches the guide' : `The guide is ${duration(f.guide)}`} for ${weightOf(d, S)} kg.${f.on + f.off < f.guide ? ' Yours is shorter, so check carefully that it reaches 75°C.' : ''}</p>`;
+}
+
 function details(d) {
   const af = d.steps.find(x => x.af);
-  const edited = d.steps.some((_, i) => S.times[`${d.id}.${i}`] != null) || S.weights[d.id] != null;
+  const edited = d.steps.some((_, i) => S.times[`${d.id}.${i}`] != null) || [S.weights, S.foilOn, S.foilOff].some(o => o[d.id] != null);
   return `<div class="details">
     ${d.weight ? `<label class="field"><span>Weight in kg<small>Sets the roasting time</small></span><input type="number" id="w-${d.id}" data-act="weight" data-id="${d.id}" min="0.5" max="15" step="0.1" value="${weightOf(d, S)}"></label>` : ''}
-    ${d.steps.map((st, i) => st.onlyNb && !(S.night && !S.nightOff[d.id]) ? '' : `<label class="field"><span>${esc(st.n)}</span><span class="mins"><input type="number" id="t-${d.id}-${i}" data-act="time" data-id="${d.id}.${i}" min="0" max="900" step="5" inputmode="numeric" value="${stepMinutes(d, i, S)}"> min</span></label>`).join('')}
+    ${d.steps.map((st, i) => st.onlyNb && !(S.night && !S.nightOff[d.id]) ? '' : st.foil ? foilFields(d, i) : `<label class="field"><span>${esc(st.n)}</span><span class="mins"><input type="number" id="t-${d.id}-${i}" data-act="time" data-id="${d.id}.${i}" min="0" max="900" step="5" inputmode="numeric" value="${stepMinutes(d, i, S)}"> min</span></label>`).join('')}
     ${af && S.air ? `<label class="field"><span>Cook in</span><select id="p-${d.id}" data-act="place" data-id="${d.id}">${[['', 'Whichever suits'], ['oven', 'Oven'], ['air', 'Air fryer']].map(([v, n]) => `<option value="${v}" ${(S.place[d.id] || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
     ${d.cat === 'table' ? '' : `<label class="link"><span>Your recipe link</span><input type="url" id="r-${d.id}" data-act="recipe" data-id="${d.id}" value="${esc(S.recipes[d.id] || '')}" placeholder="https://" autocomplete="off"></label>
     <p class="small">${S.recipes[d.id] ? `<a href="${esc(S.recipes[d.id])}" target="_blank" rel="noopener">Open your recipe</a>` : `<a href="https://www.bbcgoodfood.com/search?q=${encodeURIComponent(d.name)}" target="_blank" rel="noopener">Search BBC Good Food</a>, sort by rating, then paste the link here. Match the timings above to your recipe.`}</p>`}
@@ -98,19 +105,28 @@ function kitchenView(p) {
 }
 
 /* ---------- plan ---------- */
+const ZOOM_MAX = 8;
+let zoom = 1;
+const pen = document.createElement('canvas').getContext('2d');
+const labelWidth = text => { pen.font = '500 12.5px Schibsted, system-ui, sans-serif'; return pen.measureText(text).width + 14; };
 function board(part) {
   const steps = part.steps.filter(x => x.where && x.mins).map(x => (x.k === 'prep' && team(S) > 1 ? { ...x, where: personName(S, x.who), cook: x.who } : x));
   if (!steps.length) return '';
   const from = Math.floor(Math.min(...steps.map(x => x.start)) / 60) * 60, to = Math.ceil(Math.max(...steps.map(x => x.end)) / 60) * 60;
   const span = to - from, hands = team(S) > 1 ? Array.from({ length: team(S) }, (_, i) => personName(S, i)) : ['Prep'], lanes = [...hands, ...[...new Set(steps.filter(x => x.k !== 'prep').map(x => x.where))].sort((a, b) => (a === 'Hob') - (b === 'Hob') || b.localeCompare(a, 'en', { numeric: true }) * (a.startsWith('Oven') && b.startsWith('Oven') ? -1 : 1))];
+  // Zoom 1 fits the whole day where the screen is wide enough. A name too long for its bar sits beside it.
+  const room = Math.min(innerWidth, 1080) - 40, tail = Math.max(60, ...steps.filter(x => x.end > to - 60).map(x => labelWidth(x.dish.name))) + 12;
+  const base = Math.max(56, (room - 104 - tail) / (span / 60)), px = base * zoom;
   const hours = Array.from({ length: span / 60 }, (_, i) => from + i * 60);
-  return `<div class="board" tabindex="0" role="img" aria-label="Chart of when each appliance is in use. The same times are listed below."><div class="board-in" style="--w:${span / 60 * 116}px">
+  return `<div class="zoom" role="group" aria-label="Chart zoom"><span>Pinch or use the buttons to zoom</span><button type="button" id="zo-${steps[0].start}" data-act="zoom" data-by="0.67" aria-label="Zoom out" ${zoom <= 1 ? 'disabled' : ''}>−</button><button type="button" id="zi-${steps[0].start}" data-act="zoom" data-by="1.5" aria-label="Zoom in" ${zoom >= ZOOM_MAX ? 'disabled' : ''}>+</button><button type="button" class="fit" data-act="zoom" data-by="0" ${zoom === 1 ? 'disabled' : ''}>Reset</button></div>
+  <div class="board" tabindex="0" role="img" aria-label="Chart of when each appliance is in use. The same times are listed below."><div class="board-in" style="--w:${span / 60 * px}px;--tail:${tail}px" data-base="${span / 60 * base}">
     <div class="hours"><b></b><div>${hours.map(h => `<span style="left:${(h - from) / span * 100}%">${hhmm(h)}</span>`).join('')}</div></div>
     ${lanes.map((w, n) => {
       const rows = [];
       const bars = steps.filter(x => (n < hands.length ? x.k === 'prep' && (x.cook ?? 0) === n : x.k !== 'prep' && x.where === w)).map(x => {
-        let r = rows.findIndex(e => e <= x.start); if (r < 0) r = rows.length; rows[r] = x.end;
-        return `<i class="${x.k}" style="left:${(x.start - from) / span * 100}%;width:${x.mins / span * 100}%;top:${r * 28 + 5}px" title="${esc(`${x.name}, ${hhmm(x.start)} to ${hhmm(x.end)}`)}"><span>${esc(x.dish.name)}</span></i>`;
+        const left = (x.start - from) / 60 * px, wide = x.mins / 60 * px, text = labelWidth(x.dish.name), out = text > wide;
+        let r = rows.findIndex(e => e <= left); if (r < 0) r = rows.length; rows[r] = left + (out ? wide + text : wide);
+        return `<i class="${x.k}${out ? ' out' : ''}${x.foil?.off ? ' foil' : ''}" style="left:${(x.start - from) / span * 100}%;width:${x.mins / span * 100}%;top:${r * 28 + 5}px${x.foil?.off ? `;--foil:${x.foil.on / x.mins * 100}%` : ''}" title="${esc(`${x.name}, ${hhmm(x.start)} to ${hhmm(x.end)}${x.foil?.on && x.foil.off ? `, foil off at ${hhmm(x.end - x.foil.off)}` : ''}`)}"><span>${esc(x.dish.name)}</span></i>`;
       }).join('');
       return rows.length ? `<div class="lane"><b>${esc(w)}</b><div style="height:${rows.length * 28 + 10}px;--hour:${100 / (span / 60)}%">${bars}</div></div>` : '';
     }).join('')}</div></div>`;
@@ -183,6 +199,47 @@ function print(ids, large) {
   window.print();
 }
 
+/* ---------- chart zoom: buttons, pinch, or Ctrl and scroll ---------- */
+const LABELS = 92; // width of the names down the left
+function setZoom(to, el, x) {
+  const boards = [...document.querySelectorAll('.board')], n = Math.max(0, boards.indexOf(el)), b = boards[n]; if (!b) return;
+  const was = b.querySelector('.board-in').dataset.base * zoom, at = x ?? b.clientWidth / 2;
+  const time = (b.scrollLeft + at - LABELS) / was; // keep the same moment under the fingers
+  zoom = Math.min(ZOOM_MAX, Math.max(1, to)); if (zoom < 1.05) zoom = 1;
+  draw();
+  const now = document.querySelectorAll('.board')[n];
+  now.scrollLeft = time * now.querySelector('.board-in').dataset.base * zoom + LABELS - at;
+}
+const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+let pinch = null;
+$('#view').addEventListener('touchstart', e => {
+  const el = e.target.closest('.board'); if (!el || e.touches.length !== 2) return;
+  const x = (e.touches[0].clientX + e.touches[1].clientX) / 2 - el.getBoundingClientRect().left, inner = el.querySelector('.board-in');
+  pinch = { el, inner, x, from: gap(e.touches), to: zoom, time: (el.scrollLeft + x - LABELS) / (inner.dataset.base * zoom) };
+}, { passive: true });
+$('#view').addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  pinch.to = Math.min(ZOOM_MAX, Math.max(1, zoom * gap(e.touches) / pinch.from));
+  const w = pinch.inner.dataset.base * pinch.to; // stretch live, then redraw properly on letting go
+  pinch.inner.style.setProperty('--w', `${w}px`); pinch.el.scrollLeft = pinch.time * w + LABELS - pinch.x;
+}, { passive: false });
+for (const t of ['touchend', 'touchcancel']) $('#view').addEventListener(t, () => {
+  if (!pinch) return;
+  const { el, x, to, time } = pinch; pinch = null;
+  const n = [...document.querySelectorAll('.board')].indexOf(el);
+  setZoom(to, el, x);
+  const now = document.querySelectorAll('.board')[n];
+  if (now) now.scrollLeft = time * now.querySelector('.board-in').dataset.base * zoom + LABELS - x;
+});
+$('#view').addEventListener('wheel', e => {
+  const el = e.target.closest('.board'); if (!el || !e.ctrlKey) return;
+  e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY / 250), el, e.clientX - el.getBoundingClientRect().left);
+}, { passive: false });
+let sized = innerWidth;
+addEventListener('resize', () => { if (tab === 'plan' && innerWidth !== sized) { sized = innerWidth; draw(); } });
+document.fonts?.ready.then(() => { if (tab === 'plan') draw(); });
+
 /* ---------- fairy lights: one bulb per job, lit as jobs are ticked ---------- */
 const jobsOf = p => (p.dishes.length ? [...p.night.events, ...p.day.events] : []);
 let fresh = null;
@@ -251,8 +308,8 @@ document.addEventListener('change', e => {
   else if (act === 'name') { const [key, i] = id.split('.'), list = [...S[key]]; list[i] = el.value; S = clean({ ...S, [key]: list }); }
   else if (act === 'flag') S[id] = el.checked;
   else if (act === 'set') S = clean({ ...S, [id]: el.value === '' ? S[id] : el.value });
-  else if (act === 'time' || act === 'weight') {
-    const o = act === 'time' ? 'times' : 'weights', next = { ...S[o] };
+  else if (['time', 'weight', 'foilOn', 'foilOff'].includes(act)) {
+    const o = { time: 'times', weight: 'weights' }[act] || act, next = { ...S[o] };
     if (el.value === '') delete next[id]; else next[id] = el.value;
     S = clean({ ...S, [o]: next });
   }
@@ -270,10 +327,11 @@ document.addEventListener('click', e => {
   const el = e.target.closest('button[data-act]'); if (!el) return;
   const { act, id } = el.dataset;
   if (act === 'tab') { tab = id; draw(); scrollTo(0, 0); return; }
+  if (act === 'zoom') { const by = Number(el.dataset.by); return setZoom(by ? zoom * by : 1, el.closest('.zoom').nextElementSibling); }
   if (act === 'bump') S[id] += Number(el.dataset.by);
   else if (act === 'view') S.view = id;
   else if (act === 'open') openDish = openDish === id ? null : id;
-  else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.')) delete S.times[k]; delete S.weights[id]; }
+  else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) delete o[id]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);
   else if (act === 'unextra') S.extras = S.extras.filter(x => x !== id);
   else if (act === 'undone') S.done = {};

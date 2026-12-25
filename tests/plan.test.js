@@ -132,3 +132,14 @@ test('helpers get the non-cooking jobs and nothing else', () => {
   assert.deepEqual([0, 1, 2].map(i => personName(s, i)), ['Matt', 'Cook 2', 'Gran']);
   assert.ok(plan({ ...s, helpers: 0 }).day.events.every(e => e.who < 2));
 });
+
+test('turkey foil times default sensibly and can be changed', () => {
+  const s = defaults(), p = plan(s), off = q => q.day.events.find(e => e.text === 'Take the foil off the turkey');
+  assert.equal(find(p, 'Roast the turkey').mins, 170);
+  assert.equal(hhmm(off(p).t), '12:05');
+  const q = plan(clean({ ...s, foilOn: { turkey: 120 }, foilOff: { turkey: 60 } }));
+  assert.equal(find(q, 'Roast the turkey').mins, 180);
+  assert.equal(hhmm(off(q).t), '11:45');
+  assert.ok(!off(plan({ ...s, foilOff: { turkey: 0 } })));
+  assert.equal(find(plan({ ...s, times: { 'turkey.2': 200 } }), 'Roast the turkey').mins, 200);
+});

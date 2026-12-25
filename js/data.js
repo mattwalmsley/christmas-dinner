@@ -13,6 +13,7 @@
 //   late  must be done just before the next step rather than well ahead
 //   (a dish can also have ends: minutes before the main course, or 'after' the main course)
 //   onlyNb  only needed if the earlier steps were done the night before
+//   foil  minutes at the end of roasting with the foil off; the rest is covered
 //   help  a non-cooking job, given to a helper when there is one
 //   stretch a rest that starts as soon as the previous step ends
 
@@ -37,7 +38,7 @@ export const DISHES = [
     steps: [
       { k: 'prep', n: 'Butter the turkey and lay bacon on top', m: 15, nb: 'Cover and keep on the bottom shelf of the fridge.', d: 'Take out the giblets for the gravy. Rub butter under and over the skin, season with garlic salt, cover the breast with streaky bacon and add a splash of red wine to the tin.' },
       { k: 'rest', n: 'Turkey out of the fridge', m: 60, d: 'Takes the chill off so it cooks evenly.', hold: 15 },
-      { k: 'oven', n: 'Roast the turkey', m: 'weight', t: [155, 170, 160], u: 6, hold: 60, d: 'Cover loosely with foil and take it off for the last 40 minutes. It is done when the thickest part of the thigh and breast reaches 75°C and the juices run clear. If your label gives a different time, use that.' },
+      { k: 'oven', n: 'Roast the turkey', m: 'weight', t: [155, 170, 160], u: 6, hold: 60, foil: 40, d: 'It is done when the thickest part of the thigh and breast reaches 75°C and the juices run clear. If your label gives a different time, use that.' },
       { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Check it has reached 75°C first. Pour the juices into the gravy.' },
       { k: 'prep', n: 'Carve the turkey', m: 15, late: true, hold: 5 },
     ] },
@@ -46,7 +47,7 @@ export const DISHES = [
     steps: [
       { k: 'prep', n: 'Butter the crown and lay bacon on top', m: 10, nb: 'Cover and keep on the bottom shelf of the fridge.' },
       { k: 'rest', n: 'Crown out of the fridge', m: 45, hold: 15 },
-      { k: 'oven', n: 'Roast the turkey crown', m: 'weight', t: [155, 170, 160], u: 4, hold: 45, d: 'Done when the thickest part reaches 75°C. If your label gives a different time, use that.' },
+      { k: 'oven', n: 'Roast the turkey crown', m: 'weight', t: [155, 170, 160], u: 4, hold: 45, foil: 30, d: 'Done when the thickest part reaches 75°C. If your label gives a different time, use that.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 30, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
     ] },

@@ -18,7 +18,7 @@ export const defaults = () => ({
   date: christmas(), serve: '13:45', starterGap: 30, pudGap: 60,
   ovens: 1, rings: 4, air: 0, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
-  times: {}, weights: {}, place: {}, recipes: {}, frozen: false,
+  times: {}, weights: {}, foilOn: {}, foilOff: {}, place: {}, recipes: {}, frozen: false,
   have: {}, extras: [], done: {},
 });
 
@@ -61,6 +61,7 @@ export function clean(raw) {
     view: ['all', 'split', ...'01234567'].includes(raw.view) ? raw.view : 'all',
     night: !!raw.night, nightStart: clock(raw.nightStart, d.nightStart), nightOff: obj(raw.nightOff, flag),
     times: obj(raw.times, v => num(v, 0, 900, undefined)),
+    foilOn: obj(raw.foilOn, v => num(v, 0, 900, undefined)), foilOff: obj(raw.foilOff, v => num(v, 0, 900, undefined)),
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
     place: obj(raw.place, v => (['oven', 'air'].includes(v) ? v : undefined)),
     recipes: obj(raw.recipes, webLink),
@@ -102,10 +103,17 @@ export function weightOf(d, s) {
   return s.weights[d.id] ?? Math.min(w.max, Math.max(w.min, Math.ceil(w.pp * portions(s) * 2) / 2));
 }
 
+// Roasting split into covered and uncovered time. The guide total comes from the weight.
+export function foilTimes(d, i, s) {
+  const st = d.steps[i], guide = s.times[`${d.id}.${i}`] ?? Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
+  return { guide, on: s.foilOn[d.id] ?? Math.max(0, guide - st.foil), off: s.foilOff[d.id] ?? Math.min(guide, st.foil) };
+}
+
 export function stepMinutes(d, i, s) {
+  const st = d.steps[i];
+  if (st.foil) { const f = foilTimes(d, i, s); return f.on + f.off; }
   const set = s.times[`${d.id}.${i}`];
   if (set != null) return set;
-  const st = d.steps[i];
   if (st.m === 'weight') return Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
   if (st.k !== 'prep' || d.custom) return st.m;
   // Prep defaults are for 8 people. Part of the job is fixed, part grows with numbers.
@@ -236,7 +244,9 @@ function run(chains, s, clearAt) {
       const hold = st.hold ?? (st.k === 'prep' ? 600 : 15);
       if (st.k !== 'prep') cost += wait * 0.1;
       if (wait > hold) { cost += (wait - hold) * 10 + 50; waits.push({ d, st, wait }); }
-      const row = { ...got, dish: d, idx, k: st.k, name: st.n, note: st.d, help: !!st.help, mins: got.end - got.start, wait, stretch: st.stretch };
+      const foil = st.foil ? foilTimes(d, idx, s) : null;
+      const note = !foil ? st.d : `${!foil.on ? 'No foil.' : !foil.off ? 'Keep it covered with foil throughout.' : `Cover loosely with foil for ${duration(foil.on)}, then uncover for the last ${duration(foil.off)}.`} ${st.d}`;
+      const row = { ...got, foil, dish: d, idx, k: st.k, name: st.n, note, help: !!st.help, mins: got.end - got.start, wait, stretch: st.stretch };
       // A rest starts the moment the thing comes out, so any slack becomes extra resting.
       if (after?.stretch) { after.start = got.end; after.mins = after.end - after.start; }
       steps.push(row);
@@ -345,6 +355,8 @@ function events(p, s, meal) {
     const where = x.where === 'Air fryer' ? `Air fryer (${x.units})` : x.where;
     add(x.start, x.name, { where, temp: x.temp ? degrees(x.temp, s) : '', mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help,
       kind: x.k === 'prep' ? 'prep' : x.k === 'rest' ? 'rest' : 'cook', big: cook || x.k === 'rest' });
+    if (x.foil?.on && x.foil.off) add(x.end - x.foil.off, `Take the foil off the ${x.dish.name.toLowerCase().replace('whole ', '')}`,
+      { where, mins: x.foil.off, note: 'Baste it, and let the skin and bacon crisp up. Put the foil back if it browns too fast.', key: id + '.foil', big: true, dish: x.dish });
     const follows = p.steps.some(y => y.dish === x.dish && y.idx > x.idx && y.start === x.end);
     if (cook && !follows) {
       // Things coming out of the same place together read best as one line.
