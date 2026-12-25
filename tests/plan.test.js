@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes } from '../js/plan.js';
+import { DISHES } from '../js/data.js';
+
+const find = (p, name) => p.day.steps.find(x => x.name === name);
+const everything = s => ({ ...s, dishes: Object.fromEntries(DISHES.map(d => [d.id, true])) });
+
+function check(p, s) {
+  for (const part of [p.day, p.night]) {
+    const all = part.steps;
+    for (const t of new Set(all.map(x => x.start))) {
+      const now = all.filter(x => x.start <= t && x.end > t);
+      assert.ok(now.filter(x => x.k === 'prep').length <= s.cooks, `too many cooks at ${hhmm(t)}`);
+      assert.ok(now.filter(x => x.k === 'hob').length <= s.rings, `too many rings at ${hhmm(t)}`);
+      assert.ok(now.filter(x => x.where === 'Air fryer').reduce((n, x) => n + x.units, 0) <= s.air, 'air fryer overfull');
+      for (let o = 0; o < s.ovens; o++) {
+        const here = now.filter(x => x.oven === o);
+        assert.ok(here.reduce((n, x) => n + x.slot.u, 0) <= OVEN_SPACE + 0.01, `oven overfull at ${hhmm(t)}`);
+        assert.ok(new Set(here.map(x => x.temp)).size <= 1, 'two temperatures in one oven');
+      }
+    }
+    for (const x of all) {
+      if (x.slot?.t) assert.ok(x.temp >= x.slot.t[0] && x.temp <= x.slot.t[1], `${x.name} at wrong temperature`);
+      for (const y of all) if (x.dish === y.dish && x.idx < y.idx) assert.ok(x.end <= y.start, `${x.name} overlaps ${y.name}`);
+    }
+  }
+}
+
+test('matches the family running order for a 13:45 dinner', () => {
+  const p = plan({ ...defaults(), serve: '13:45' });
+  assert.equal(hhmm(find(p, 'Roast the turkey').end), '12:45');
+  assert.equal(hhmm(find(p, 'Boil the potatoes').start), '12:15');
+  assert.equal(hhmm(find(p, 'Roast the potatoes').start), '12:50');
+  assert.deepEqual(p.warnings, []);
+});
+
+test('limits hold across many kitchens', () => {
+  for (const base of [defaults(), everything(defaults())])
+    for (const adults of [2, 8, 14]) for (const ovens of [1, 2, 3]) for (const air of [0, 2, 4])
+      for (const [rings, cooks] of [[1, 1], [4, 2], [8, 4]]) for (const night of [false, true]) {
+        const s = { ...base, adults, ovens, air, rings, cooks, night };
+        check(plan(s), s);
+      }
+});
+
+test('night before moves prep off the day', () => {
+  const s = defaults(), a = plan(s), b = plan({ ...s, night: true });
+  assert.equal(a.night.steps.length, 0);
+  assert.ok(b.night.steps.some(x => x.name.includes('stuffing balls')));
+  assert.ok(!b.day.steps.some(x => x.name === 'Make and roll the stuffing balls'));
+  assert.ok(b.first >= a.first);
+  assert.equal(Math.min(...b.night.events.map(e => e.t)), 18 * 60 - 1440);
+  const c = plan({ ...s, night: true, nightOff: { stuffing: true } });
+  assert.ok(c.day.steps.some(x => x.name === 'Make and roll the stuffing balls'));
+});
+
+test('reheating only appears when made ahead', () => {
+  const s = everything(defaults());
+  assert.ok(!find(plan(s), 'Reheat the red cabbage'));
+  assert.ok(find(plan({ ...s, night: true }), 'Reheat the red cabbage'));
+});
+
+test('custom times and weights are used', () => {
+  const s = { ...defaults(), times: { 'pigs.0': 40 }, weights: { turkey: 5 } };
+  const p = plan(s);
+  assert.equal(find(p, 'Roll the sausages in bacon').mins, 40);
+  assert.equal(find(p, 'Roast the turkey').mins, 190);
+});
+
+test('shopping merges the same item across dishes', () => {
+  const items = shopping(defaults()).flatMap(g => g.items);
+  const bacon = items.filter(i => i.name === 'Smoked streaky bacon');
+  assert.equal(bacon.length, 1);
+  assert.equal(bacon[0].dishes.length, 4);
+  assert.equal(new Set(items.map(i => i.key)).size, items.length);
+  assert.equal(amount(2000, 'g'), '2 kg');
+  assert.equal(amount(0.4, 'cloves'), '1 clove');
+});
+
+test('ingredient names and units are consistent', () => {
+  const seen = {};
+  for (const d of DISHES) for (const l of d.ing) {
+    const [n, q, u, a] = l.split('|');
+    assert.ok(a && (q === 'W' || Number.isFinite(+q)), l);
+    if (seen[n]) assert.equal(seen[n], u + a, `${n} differs between dishes`);
+    seen[n] = u + a;
+  }
+});
+
+test('share links survive a round trip and bad input is cleaned', () => {
+  const s = { ...defaults(), custom: clean({ custom: [{ name: 'Crème brûlée 🎄', where: 'oven', cook: 30, course: 'pud' }] }).custom };
+  assert.deepEqual(decode(encode(s)), s);
+  const bad = clean({ ovens: 99, serve: '<b>', times: { 'pigs.0': 'x' }, custom: [{ id: '"><script>', name: 'x' }], date: '2026-99-99' });
+  assert.equal(bad.ovens, 3); assert.equal(bad.serve, '13:45');
+  assert.deepEqual(bad.times, {}); assert.equal(bad.custom[0].id, 'c0');
+  assert.equal(bad.date, christmas());
+  assert.deepEqual(clean({ recipes: { a: 'javascript:alert(1)', b: 'https://example.com/x' } }).recipes, { b: 'https://example.com/x' });
+});
+
+test('custom dishes are scheduled, and an empty menu does not break', () => {
+  const s = clean({ dishes: {}, custom: [{ id: 'c1', name: 'Dal', prep: 10, cook: 30, where: 'hob' }] });
+  assert.equal(plan(s).day.steps.length, 2);
+  assert.ok(plan({ ...s, custom: [] }).day.events.length);
+  assert.equal(allDishes(s).at(-1).name, 'Dal');
+});

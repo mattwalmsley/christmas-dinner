@@ -1,0 +1,407 @@
+// Pure planning logic, no DOM. Works backwards from when each course is served.
+// Times are minutes from midnight on the day; negative means the day before.
+import { DISHES, AISLES } from './data.js';
+
+export const OVEN_SPACE = 9;
+const GRID = 5;
+const PREHEAT = 5;
+const CLEAR = 90; // prep that can be done ahead is finished this long before mains
+
+export function christmas(now = new Date()) {
+  const y = now.getFullYear() + (now.getMonth() === 11 && now.getDate() > 25 ? 1 : 0);
+  return `${y}-12-25`;
+}
+
+export const defaults = () => ({
+  dishes: Object.fromEntries(DISHES.filter(d => d.on).map(d => [d.id, true])),
+  custom: [], adults: 8, kids: 0,
+  date: christmas(), serve: '13:45', starterGap: 30, pudGap: 60,
+  ovens: 1, rings: 4, air: 0, cooks: 1, fan: true,
+  night: false, nightStart: '18:00', nightOff: {},
+  times: {}, weights: {}, place: {}, recipes: {}, frozen: false,
+  have: {}, extras: [], done: {},
+});
+
+const num = (v, lo, hi, d) => {
+  const n = v === '' || v == null ? NaN : Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+};
+const obj = (o, f) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {})
+  .map(([k, v]) => [k, f(v)]).filter(([, v]) => v !== undefined));
+const str = (s, n) => String(s ?? '').slice(0, n);
+// Only ordinary web addresses, so a shared plan cannot carry a script link.
+export function webLink(v) {
+  try { const u = new URL(String(v).trim()); return /^https?:$/.test(u.protocol) && u.href.length < 500 ? u.href : undefined; } catch { return undefined; }
+}
+const flag = v => (v ? true : undefined);
+const clock = (s, d) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : d);
+
+// Shared links and old saves are untrusted, so everything is rebuilt field by field.
+export function clean(raw) {
+  const d = defaults();
+  if (!raw || typeof raw !== 'object') return d;
+  const arr = a => (Array.isArray(a) ? a.slice(0, 60) : []);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(raw.date) && !isNaN(new Date(raw.date + 'T12:00')) ? raw.date : d.date;
+  return {
+    dishes: raw.dishes ? obj(raw.dishes, flag) : d.dishes,
+    custom: arr(raw.custom).filter(c => c && c.name).map((c, i) => ({
+      id: /^c\w+$/.test(c.id) ? c.id : 'c' + i, name: str(c.name, 60),
+      prep: num(c.prep, 0, 600, 10), cook: num(c.cook, 0, 900, 0),
+      where: ['oven', 'hob', 'none'].includes(c.where) ? c.where : 'none',
+      temp: num(c.temp, 50, 250, 180), ahead: !!c.ahead,
+      course: ['main', 'starter', 'pud'].includes(c.course) ? c.course : 'main', shop: str(c.shop, 400),
+    })),
+    adults: num(raw.adults, 1, 30, d.adults), kids: num(raw.kids, 0, 20, 0),
+    date: day, serve: clock(raw.serve, d.serve),
+    starterGap: num(raw.starterGap, 10, 120, 30), pudGap: num(raw.pudGap, 10, 240, 60),
+    ovens: num(raw.ovens, 1, 3, 1), rings: num(raw.rings, 1, 8, 4),
+    air: num(raw.air, 0, 4, 0), cooks: num(raw.cooks, 1, 4, 1), fan: raw.fan !== false,
+    night: !!raw.night, nightStart: clock(raw.nightStart, d.nightStart), nightOff: obj(raw.nightOff, flag),
+    times: obj(raw.times, v => num(v, 0, 900, undefined)),
+    weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
+    place: obj(raw.place, v => (['oven', 'air'].includes(v) ? v : undefined)),
+    recipes: obj(raw.recipes, webLink),
+    frozen: !!raw.frozen, have: obj(raw.have, flag), done: obj(raw.done, flag),
+    extras: arr(raw.extras).map(x => str(x, 80)).filter(Boolean),
+  };
+}
+
+export const portions = s => s.adults + s.kids * 0.5;
+export const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+export const hhmm = m => {
+  const x = ((Math.round(m) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+};
+export const duration = m => {
+  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  return h ? `${h} hr${r ? ` ${r} min` : ''}` : `${r} min`;
+};
+
+function customDish(c) {
+  const steps = [];
+  if (c.prep) steps.push({ k: 'prep', n: `Prepare: ${c.name}`, m: c.prep, nb: c.ahead ? 'Cover and refrigerate.' : undefined });
+  if (c.cook && c.where !== 'none') {
+    steps.push({ k: c.where, n: `Cook: ${c.name}`, m: c.cook, t: [c.temp - 20, c.temp + 20, c.temp], u: 1, hold: 15 });
+  }
+  return { id: c.id, name: c.name, cat: c.course, steps, custom: true,
+    ing: c.shop.split(',').map(x => x.trim().replaceAll('|', ' ')).filter(Boolean).map(x => `${x}|0||own`) };
+}
+
+export const allDishes = s => [...DISHES, ...s.custom.map(customDish)];
+export const chosen = s => allDishes(s).filter(d => d.custom || s.dishes[d.id]);
+
+export function weightOf(d, s) {
+  if (!d.weight) return null;
+  const w = d.weight;
+  return s.weights[d.id] ?? Math.min(w.max, Math.max(w.min, Math.ceil(w.pp * portions(s) * 2) / 2));
+}
+
+export function stepMinutes(d, i, s) {
+  const set = s.times[`${d.id}.${i}`];
+  if (set != null) return set;
+  const st = d.steps[i];
+  if (st.m === 'weight') return Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
+  if (st.k !== 'prep' || d.custom) return st.m;
+  // Prep defaults are for 8 people. Part of the job is fixed, part grows with numbers.
+  return Math.max(5, Math.round(st.m * (0.4 + 0.6 * portions(s) / 8) / 5) * 5);
+}
+
+export const canAhead = d => !!d.steps[0]?.nb;
+const isAhead = (d, s) => s.night && canAhead(d) && !s.nightOff[d.id];
+
+/* ---------- finding a free slot ---------- */
+
+class Kitchen {
+  constructor(s) {
+    this.s = s;
+    this.ovens = Array.from({ length: s.ovens }, () => []);
+    this.hob = []; this.air = []; this.hands = [];
+  }
+
+  // Most of `list` in use at any moment between a and b.
+  static peak(list, a, b) {
+    const hit = list.filter(x => x.a < b && x.b > a);
+    return Math.max(0, ...[a, ...hit.map(x => x.a)].filter(t => t >= a && t < b)
+      .map(t => hit.reduce((n, x) => n + (x.a <= t && x.b > t ? x.u : 0), 0)));
+  }
+
+  // Everything sharing one unbroken stretch in an oven has to suit one temperature.
+  static cluster(list, item) {
+    const seen = [item]; let rest = list, grew = true;
+    while (grew) {
+      grew = false;
+      const next = [];
+      for (const x of rest) {
+        if (seen.some(y => x.a < y.b && y.a < x.b)) { seen.push(x); grew = true; } else next.push(x);
+      }
+      rest = next;
+    }
+    return seen;
+  }
+
+  ovenFits(list, item) {
+    if (Kitchen.peak(list, item.a, item.b) + item.u > OVEN_SPACE + 0.01) return false;
+    const c = Kitchen.cluster(list, item);
+    return Math.max(...c.map(x => x.t[0])) <= Math.min(...c.map(x => x.t[1]));
+  }
+
+  latest(end, ok) {
+    for (let e = end; e > end - 1440; e -= GRID) if (ok(e)) return e;
+    return null;
+  }
+
+  place(st, mins, end, d) {
+    const p = portions(this.s);
+    const done = (list, where, e, u, extra = {}) => {
+      const x = { a: e - mins, b: e, u, ...extra };
+      list.push(x);
+      return { start: e - mins, end: e, where, slot: x };
+    };
+    if (st.k === 'rest' || mins === 0) return { start: end - mins, end, where: '' };
+    if (st.k === 'prep') {
+      const e = this.latest(end, e => Kitchen.peak(this.hands, e - mins, e) < this.s.cooks);
+      return e == null ? null : done(this.hands, 'Prep', e, 1);
+    }
+    if (st.k === 'hob') {
+      const e = this.latest(end, e => Kitchen.peak(this.hob, e - mins, e) < this.s.rings);
+      return e == null ? null : done(this.hob, 'Hob', e, 1);
+    }
+    const want = this.s.place[d.id], opts = [];
+    if (st.af && this.s.air && want !== 'oven' && (want === 'air' || !st.af.manual)) {
+      const u = Math.ceil(p / st.af.fit), saved = mins - (st.m === 'weight' ? mins : st.m);
+      const m = Math.max(5, st.af.m + saved);
+      if (u <= this.s.air) {
+        const e = this.latest(end, e => Kitchen.peak(this.air, e - m, e) + u <= this.s.air);
+        if (e != null) opts.push({ e, m, u, air: true });
+      }
+    }
+    if (want !== 'air' || !opts.length) {
+      const u = Math.min(OVEN_SPACE, st.u * Math.max(1, d.weight ? 1 : p / 8));
+      this.ovens.forEach((list, i) => {
+        const e = this.latest(end, e => this.ovenFits(list, { a: e - mins - PREHEAT, b: e, u, t: st.t }));
+        if (e != null) opts.push({ e, m: mins, u, i });
+      });
+    }
+    if (!opts.length) return null;
+    opts.sort((x, y) => y.e - x.e); // stable, so the air fryer wins ties
+    const o = opts[0];
+    if (o.air) {
+      const x = { a: o.e - o.m, b: o.e, u: o.u };
+      this.air.push(x);
+      return { start: x.a, end: x.b, where: 'Air fryer', temp: st.af.t, units: o.u };
+    }
+    const slot = { a: o.e - o.m - PREHEAT, b: o.e, u: o.u, t: st.t, pref: st.t[2] };
+    this.ovens[o.i].push(slot);
+    return { start: o.e - o.m, end: o.e, where: this.s.ovens > 1 ? `Oven ${o.i + 1}` : 'Oven', oven: o.i, slot };
+  }
+
+  // One temperature per stretch, as close as possible to what the biggest item wants.
+  settle() {
+    const runs = [];
+    this.ovens.forEach((list, i) => {
+      let left = [...list].sort((a, b) => a.a - b.a);
+      while (left.length) {
+        const c = Kitchen.cluster(left.slice(1), left[0]);
+        const lo = Math.max(...c.map(x => x.t[0])), hi = Math.min(...c.map(x => x.t[1]));
+        const big = c.reduce((m, x) => (x.u > m.u ? x : m));
+        const temp = Math.min(hi, Math.max(lo, big.pref));
+        c.forEach(x => { x.temp = temp; });
+        runs.push({ oven: i, start: Math.min(...c.map(x => x.a)) + PREHEAT, end: Math.max(...c.map(x => x.b)), temp });
+        left = left.filter(x => !c.includes(x));
+      }
+    });
+    return runs;
+  }
+}
+
+function run(chains, s, clearAt) {
+  const kit = new Kitchen(s), steps = [], waits = [];
+  let cost = 0, failed = false;
+  for (const { d, list, deadline } of chains) {
+    let next = deadline, after = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const { st, idx, mins } = list[i];
+      let end = next;
+      if (st.k === 'prep' && !st.late && clearAt != null) end = Math.min(end, clearAt);
+      const got = kit.place(st, mins, end, d);
+      if (!got) { failed = true; cost += 1e6; waits.push({ d, st, wait: Infinity }); break; }
+      const wait = next - got.end;
+      const hold = st.hold ?? (st.k === 'prep' ? 600 : 15);
+      if (st.k !== 'prep') cost += wait * 0.1;
+      if (wait > hold) { cost += (wait - hold) * 10 + 50; waits.push({ d, st, wait }); }
+      const row = { ...got, dish: d, idx, k: st.k, name: st.n, note: st.d, mins: got.end - got.start, wait, stretch: st.stretch };
+      // A rest starts the moment the thing comes out, so any slack becomes extra resting.
+      if (after?.stretch) { after.start = got.end; after.mins = after.end - after.start; }
+      steps.push(row);
+      after = row; next = got.start;
+    }
+  }
+  const runs = kit.settle();
+  for (const x of steps) if (x.oven != null) x.temp = x.slot.temp;
+  steps.sort((a, b) => a.start - b.start || a.end - b.end);
+  return { steps, runs, waits, cost, failed };
+}
+
+// Order matters when an oven is full, so if the obvious order hurts, try others.
+function best(chains, s, clearAt) {
+  const firm = c => {
+    const cook = c.list.filter(x => x.st.k === 'oven' || x.st.k === 'hob').at(-1);
+    return (c.d.weight ? 500 : 0) + (cook ? cook.st.hold ?? 15 : 900);
+  };
+  let order = [...chains].sort((a, b) => firm(a) - firm(b));
+  let top = run(order, s, clearAt), seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let n = 0; n < 60 && top.waits.length; n++) {
+    order = [...order];
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]];
+    }
+    const r = run(order, s, clearAt);
+    if (r.cost < top.cost) top = r;
+  }
+  return top;
+}
+
+export const degrees = (c, s) => (s.fan ? `${c}°C fan` : `${c + 20}°C`);
+
+export function plan(s) {
+  const dishes = chosen(s), sit = toMin(s.serve);
+  const hasStarter = dishes.some(d => d.cat === 'starter');
+  const main = sit + (hasStarter ? s.starterGap : 0), pud = main + s.pudGap;
+  const deadline = d => (d.cat === 'starter' ? sit - 5 : d.cat === 'pud' ? pud - 5 : main - 5);
+  const eve = [], day = [], stores = [];
+
+  for (const d of dishes) {
+    const ahead = isAhead(d, s), a = [], b = [];
+    let open = ahead, last = null;
+    d.steps.forEach((st, idx) => {
+      if (st.onlyNb && !ahead) return;
+      if (open && !st.nb) open = false;
+      if (open) last = st;
+      (open ? a : b).push({ st, idx, mins: stepMinutes(d, idx, s) });
+    });
+    if (a.length) { eve.push({ d, list: a, deadline: 0 }); stores.push({ dish: d, text: last.nb }); }
+    if (b.length) day.push({ d, list: b, deadline: deadline(d) });
+  }
+
+  // Prep must also be clear before a starter, otherwise you would be peeling at the table.
+  const clearAt = Math.min(main - CLEAR, sit - 15);
+  const today = best(day, s, clearAt);
+  const night = best(eve, s, null);
+  if (night.steps.length) {
+    const shift = toMin(s.nightStart) - 1440 - Math.min(...night.steps.map(x => x.start), ...night.runs.map(r => r.start - 15));
+    for (const x of night.steps) { x.start += shift; x.end += shift; }
+    for (const r of night.runs) { r.start += shift; r.end += shift; }
+  }
+
+  const warnings = [];
+  for (const { d, st, wait } of today.waits) {
+    if (wait === Infinity) warnings.push(`There is no room to cook ${d.name.toLowerCase()} in this kitchen. Add an oven or drop a dish.`);
+    else warnings.push(`${d.name}: “${st.n}” finishes ${duration(wait)} before it is needed. Keep it covered and warm, or free up some space.`);
+  }
+  for (const d of dishes) {
+    const af = d.steps.find(x => x.af)?.af;
+    if (af && s.place[d.id] === 'air' && Math.ceil(portions(s) / af.fit) > s.air) {
+      warnings.push(`${d.name} for this many people needs ${Math.ceil(portions(s) / af.fit)} air fryer compartments, so it is in the oven instead.`);
+    }
+  }
+  const first = Math.min(...today.steps.map(x => x.start), main);
+  if (first < 360) warnings.push(`The day starts at ${hhmm(first)}${first < 0 ? ' the day before' : ''}. Doing prep the night before, eating later or adding a cook would help.`);
+  const nightEnd = Math.max(...night.steps.map(x => x.end), -1440);
+  if (nightEnd > -30) warnings.push(`Night-before prep runs until ${hhmm(nightEnd)}. Start earlier or move some dishes to the day.`);
+
+  const thaw = [];
+  if (s.frozen) for (const d of dishes) if (d.poultry) {
+    // 12 hours per kg in a fridge, ready by 6pm the day before.
+    thaw.push({ dish: d, at: -360 - Math.ceil(12 * weightOf(d, s)) * 60 });
+  }
+  return { dishes, sit, main, pud, hasStarter, hasPud: dishes.some(d => d.cat === 'pud'), first,
+    day: { ...today, events: events(today, s, { sit, main, pud, dishes, hasStarter }) },
+    night: { ...night, events: events(night, s) }, stores, warnings, thaw };
+}
+
+// The running order: what someone actually does, at a time.
+function events(p, s, meal) {
+  const out = [];
+  const add = (t, text, o = {}) => out.push({ t, text, where: '', note: '', kind: 'do', order: 5, ...o });
+  p.runs.forEach(r => {
+    const before = p.runs.filter(q => q.oven === r.oven && q.end <= r.start && r.start - q.end < 30).sort((a, b) => b.end - a.end)[0];
+    const name = s.ovens > 1 ? `Oven ${r.oven + 1}` : 'Oven';
+    if (before && before.temp === r.temp) return;
+    const gap = before ? Math.min(15, r.start - before.end) : 15;
+    add(r.start - gap, before ? `Turn the oven ${r.temp > before.temp ? 'up' : 'down'} to ${degrees(r.temp, s)}` : `Turn the oven on to ${degrees(r.temp, s)}`,
+      { where: name, kind: 'oven', order: 3, key: `run.${r.oven}.${r.temp}.${Math.round(r.end)}` });
+  });
+  for (const x of p.steps) {
+    const id = `${x.dish.id}.${x.idx}`;
+    const cook = x.k === 'oven' || x.k === 'hob';
+    const where = x.where === 'Air fryer' ? `Air fryer (${x.units})` : x.where;
+    add(x.start, x.name, { where, temp: x.temp ? degrees(x.temp, s) : '', mins: x.mins, note: x.note || '', key: id, dish: x.dish,
+      kind: x.k === 'prep' ? 'prep' : x.k === 'rest' ? 'rest' : 'cook', big: cook || x.k === 'rest' });
+    const follows = p.steps.some(y => y.dish === x.dish && y.idx > x.idx && y.start === x.end);
+    if (cook && !follows) {
+      // Things coming out of the same place together read best as one line.
+      const same = out.find(e => e.kind === 'out' && e.t === x.end && e.where === where);
+      if (same) same.items.push(x);
+      else add(x.end, '', { where, kind: 'out', order: 1, key: `out.${where}.${id}`, big: true, items: [x] });
+    }
+  }
+  if (meal) {
+    const { sit, main, pud, dishes, hasStarter } = meal;
+    if (dishes.some(d => ['main', 'trim', 'veg'].includes(d.cat))) {
+      add(main - 15, 'Warm the plates and serving dishes', { key: 'plates' });
+      add(main - 5, 'Dish up', { key: 'dishup', order: 8, big: true });
+    }
+    if (hasStarter) add(sit, 'Serve the starter', { kind: 'serve', key: 'serve1', order: 9, big: true });
+    add(main, hasStarter ? 'Serve the main course' : 'Christmas dinner is served', { kind: 'serve', key: 'serve2', order: 9, big: true });
+    if (dishes.some(d => d.cat === 'pud')) add(pud, 'Serve pudding', { kind: 'serve', key: 'serve3', order: 9, big: true });
+  }
+  for (const e of out) if (e.items) {
+    const names = e.items.map((x, i) => (i ? x.dish.name.toLowerCase() : x.dish.name));
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    e.text = `${list} ${e.where === 'Hob' ? 'off the hob' : 'out'}`;
+    if (e.items.some(x => x.wait >= 10)) e.note = 'Cover and keep warm.';
+  }
+  for (const e of out) e.key = (meal ? 'd.' : 'n.') + e.key;
+  return out.sort((a, b) => a.t - b.t || a.order - b.order);
+}
+
+/* ---------- shopping ---------- */
+
+export function amount(q, unit) {
+  if (!q) return '';
+  if (unit === 'kg') return `${+q.toFixed(1)} kg`;
+  if (unit === 'g' || unit === 'ml') {
+    const step = q < 100 ? 25 : 50, r = Math.ceil(q / step - 1e-6) * step;
+    return r >= 1000 ? `${+(r / 1000).toFixed(2)} ${unit === 'g' ? 'kg' : 'litres'}` : `${r} ${unit}`;
+  }
+  const r = Math.ceil(q - 1e-6);
+  return unit ? `${r} ${r === 1 && unit !== 'tbsp' ? unit.replace(/s$/, '') : unit}` : String(r);
+}
+
+export function shopping(s) {
+  const p = portions(s), people = s.adults + s.kids, map = new Map();
+  for (const d of chosen(s)) for (const line of d.ing) {
+    const [name, per, unit, aisle] = line.split('|');
+    const q = per === 'W' ? weightOf(d, s) : Number(per) * (d.cat === 'table' ? people : p);
+    const key = `${name.toLowerCase()}|${unit}`;
+    const it = map.get(key) || { key, name, unit, aisle, q: 0, dishes: [] };
+    it.q += q; it.dishes.push(d.name); map.set(key, it);
+  }
+  s.extras.forEach(x => map.set('x|' + x, { key: 'x|' + x, name: x, unit: '', aisle: 'own', q: 0, dishes: [], extra: true }));
+  const items = [...map.values()].map(i => ({ ...i, amount: amount(i.q, i.unit) }));
+  return Object.entries(AISLES).map(([id, title]) => ({ id, title,
+    items: items.filter(i => i.aisle === id).sort((a, b) => a.name.localeCompare(b.name)) })).filter(g => g.items.length);
+}
+
+/* ---------- share links ---------- */
+
+export function encode(s) {
+  const { done, have, ...rest } = s;
+  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(rest))))
+    .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+export function decode(text) {
+  const bin = atob(text.replaceAll('-', '+').replaceAll('_', '/'));
+  return clean(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)))));
+}

@@ -1,0 +1,62 @@
+// The printable sheets. Each returns HTML for one section of paper.
+import { hhmm, duration, degrees, portions, weightOf } from './plan.js';
+
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const people = s => `${s.adults} adult${s.adults === 1 ? '' : 's'}${s.kids ? ` and ${s.kids} ${s.kids === 1 ? 'child' : 'children'}` : ''}`;
+export const longDate = (iso, shift = 0) => {
+  const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + shift);
+  return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+};
+export const when = (iso, min) => `${longDate(iso, Math.floor(min / 1440))} at ${hhmm(min)}`;
+const box = '<span class="box"></span>';
+const head = (title, sub) => `<header><h2>${esc(title)}</h2><p>${esc(sub)}</p></header>`;
+const sheet = (cls, body) => `<section class="sheet ${cls}">${body}</section>`;
+
+function byTime(events, row) {
+  let last = null;
+  return events.map(e => { const t = hhmm(e.t); const out = row(e, t === last ? '' : t); last = t; return out; }).join('');
+}
+
+const jobs = events => `<table class="run"><thead><tr><th>Time</th><th>Job</th><th>Where</th><th>For</th></tr></thead><tbody>${
+  byTime(events, (e, t) => `<tr class="${e.kind}${t ? ' new' : ''}"><td class="t">${t}</td><td><div class="job">${box}<div><b>${esc(e.text)}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</div></div></td><td>${esc(e.where)}${e.temp ? `<br>${esc(e.temp)}` : ''}</td><td>${e.mins ? duration(e.mins) : ''}</td></tr>`)
+}</tbody></table>`;
+
+export const SHEETS = [
+  { id: 'shopping', name: 'Shopping list', about: 'Grouped by aisle. Leaves out anything you have marked as already in.',
+    html: (s, p, shop) => {
+      const groups = shop.map(g => ({ ...g, items: g.items.filter(i => !s.have[i.key]) })).filter(g => g.items.length);
+      return sheet('shop', head('Shopping list', `For ${people(s)}`) + `<div class="cols">${groups.map(g =>
+        `<div class="group"><h3>${g.title}</h3><ul>${g.items.map(i => `<li>${box}<span>${esc(i.name)}</span><b>${esc(i.amount)}</b></li>`).join('')}</ul></div>`).join('')}</div>`);
+    } },
+  { id: 'wall', name: 'Fridge door sheet', about: 'Big type, key times only. Readable from across the kitchen.',
+    html: (s, p) => {
+      const ev = [];
+      for (const e of p.day.events.filter(e => e.big || e.kind === 'oven')) {
+        // Several things starting together in one place become a single line.
+        const same = e.kind === 'cook' && ev.find(x => x.kind === 'cook' && x.t === e.t && x.where === e.where);
+        if (same) same.names.push(e.dish.name); else ev.push({ ...e, names: [e.dish?.name] });
+      }
+      for (const e of ev) if (e.names.length > 1) e.text = `${e.where === 'Hob' ? 'On the hob' : `Into ${e.where.startsWith('Air') ? 'the air fryer' : e.where === 'Oven' ? 'the oven' : e.where.toLowerCase()}`}: ${e.names.map((n, i) => (i ? n.toLowerCase() : n)).join(', ')}`;
+      return sheet('wall', head('Key times', `Eating at ${s.serve}`) + `<table><tbody>${byTime(ev, (e, t) =>
+        `<tr class="${e.kind}${t ? ' new' : ''}"><td class="t">${t}</td><td>${esc(e.text)}${e.temp ? ` <i>${esc(e.temp)}</i>` : ''}</td></tr>`)}</tbody></table>`);
+    } },
+  { id: 'run', name: 'Full running order', about: 'Every job on the day, with times, temperatures and notes.',
+    html: (s, p) => sheet('', head('Running order', `${longDate(s.date)}, for ${people(s)}, eating at ${s.serve}`) + jobs(p.day.events)) },
+  { id: 'night', name: 'Night-before list', about: 'What to do the evening before and how to store it.',
+    when: p => p.night.events.length > 0,
+    html: (s, p) => sheet('', head('The night before', `${longDate(s.date, -1)}, from ${s.nightStart}`) + jobs(p.night.events)
+      + `<h3>How to store it</h3><ul class="plain">${p.stores.map(x => `<li>${box}<span><b>${esc(x.dish.name)}.</b> ${esc(x.text)}</span></li>`).join('')}</ul>`) },
+  { id: 'appliance', name: 'Oven and hob sheet', about: 'What goes where, so helpers can look after one thing each.',
+    html: (s, p) => {
+      const cook = p.day.steps.filter(x => x.k === 'oven' || x.k === 'hob');
+      return sheet('', head('Oven and hob', `${longDate(s.date)}, eating at ${s.serve}`) + [...new Set(cook.map(x => x.where))].sort().reverse().map(w =>
+        `<h3>${esc(w)}</h3><table class="app"><thead><tr><th>In</th><th>Out</th><th>What</th><th>Heat</th></tr></thead><tbody>${cook.filter(x => x.where === w).map(x =>
+          `<tr><td class="t">${hhmm(x.start)}</td><td class="t">${hhmm(x.end)}</td><td>${esc(x.name)}</td><td>${x.temp ? esc(degrees(x.temp, s)) : ''}</td></tr>`).join('')}</tbody></table>`).join(''));
+    } },
+  { id: 'cards', name: 'Dish cards', about: 'Ingredients and method for each dish, for whoever is making it.',
+    html: (s, p, shop, amounts) => sheet('cards', head('Dish cards', `For ${people(s)}`) + p.dishes.map(d => {
+      const steps = [...p.night.steps.map(x => ({ ...x, eve: true })), ...p.day.steps].filter(x => x.dish === d);
+      return `<article><h3>${esc(d.name)}${d.weight ? ` (${weightOf(d, s)} kg)` : ''}</h3><p class="ing">${amounts(d).map(esc).join(', ')}</p><ol>${steps.map(x =>
+        `<li><b>${x.eve ? 'Night before, ' : ''}${hhmm(x.start)}</b> ${esc(x.name)}${x.temp ? `, ${esc(degrees(x.temp, s))}` : ''}, ${duration(x.mins)}. ${esc(x.note || '')}</li>`).join('')}</ol>${s.recipes[d.id] ? `<p class="ing">Recipe: ${esc(s.recipes[d.id])}</p>` : d.credit ? `<p class="ing">${esc(d.credit)}</p>` : ''}</article>`;
+    }).join('')) },
+];
