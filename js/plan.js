@@ -19,7 +19,7 @@ export const defaults = () => ({
   ovens: 1, rings: 4, air: 0, slow: 0, method: {}, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
   times: {}, weights: {}, foilOn: {}, foilOff: {}, place: {}, recipes: {}, frozen: false,
-  have: {}, extras: [], done: {},
+  have: {}, extras: [], done: {}, snooze: {},
 });
 
 const num = (v, lo, hi, d) => {
@@ -66,7 +66,7 @@ export function clean(raw) {
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
     place: obj(raw.place, v => (['oven', 'air'].includes(v) ? v : undefined)),
     recipes: obj(raw.recipes, webLink),
-    frozen: !!raw.frozen, have: obj(raw.have, flag), done: obj(raw.done, flag),
+    frozen: !!raw.frozen, have: obj(raw.have, flag), done: obj(raw.done, flag), snooze: obj(raw.snooze, v => num(v, 0, 1e14, undefined)),
     extras: arr(raw.extras).map(x => str(x, 80)).filter(Boolean),
   };
 }
@@ -437,6 +437,11 @@ function assign(list, steps, s) {
     quick[who] += 1; e.who = who; if (dish && owner[dish] == null) owner[dish] = who;
   }
 }
+// What to do now: the first unticked job that is not snoozed. If only snoozed jobs are left, the one due back first.
+export function nextJob(events, s, now) {
+  const left = events.filter(e => !s.done[e.key]);
+  return left.find(e => !(s.snooze[e.key] > now)) || left.sort((a, b) => s.snooze[a.key] - s.snooze[b.key])[0];
+}
 export const jobsFor = (events, who) => events.filter(e => e.who === who || e.who === -1);
 
 /* ---------- shopping ---------- */
@@ -470,7 +475,7 @@ export function shopping(s) {
 /* ---------- share links ---------- */
 
 export function encode(s) {
-  const { done, have, ...rest } = s;
+  const { done, have, snooze, ...rest } = s;
   return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(rest))))
     .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }

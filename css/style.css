@@ -116,6 +116,10 @@ a { color: var(--green); font-weight: 600; } .link { display: grid; gap: 4px; pa
 .now { background: var(--green); color: var(--on-green); border-radius: 14px; padding: 20px; margin-top: 18px; display: grid; gap: 8px; justify-items: start; }
 .now small { color: inherit; } .now strong { font-size: clamp(1.4rem, 5vw, 2rem); line-height: 1.15; letter-spacing: -.02em; }
 .now .btn { background: var(--on-green); color: var(--green); margin-top: 6px; }
+.now .snooze { background: transparent; color: inherit; border-color: currentColor; }
+.asleep { width: 100%; margin-top: 8px; } .asleep li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid; font-weight: 600; } .asleep small { display: block; font-weight: 400; }
+.asleep button { background: none; border: 1px solid; border-radius: 9px; min-height: 42px; padding: 6px 14px; font-weight: 600; cursor: pointer; flex: none; }
+.now :focus-visible { outline-color: currentColor; }
 
 .shop { columns: 2 380px; column-gap: 16px; } .shop .panel { break-inside: avoid; margin-bottom: 16px; }
 .shop li { display: flex; align-items: center; gap: 10px; } .shop li + li { border-top: 1px solid var(--line); } .shop li > b { white-space: nowrap; }

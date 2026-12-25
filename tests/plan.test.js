@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, jobsFor, team, personName } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -164,4 +164,15 @@ test('slow cooked ham: high is a morning start, low goes in the night before', (
   assert.equal(hhmm(at(low)), '22:30');
   assert.ok(low.first > 360);
   assert.ok(plan({ ...s, slow: 0, method: { ham: 'high' } }).warnings.some(w => w.includes('no slow cooker')));
+});
+
+test('snoozing shows the job after, and brings the snoozed one back', () => {
+  const s = { ...defaults(), snooze: {} }, ev = plan(s).day.events, [a, b] = ev;
+  assert.equal(nextJob(ev, s, 1000).key, a.key);
+  s.snooze[a.key] = 2000;
+  assert.equal(nextJob(ev, s, 1000).key, b.key);
+  assert.equal(nextJob(ev, s, 2000).key, a.key);
+  const two = [a, b]; s.snooze[b.key] = 1500;
+  assert.equal(nextJob(two, s, 1000).key, b.key);
+  assert.equal(nextJob([], s, 1000), undefined);
 });

@@ -1,5 +1,5 @@
 import { CATEGORIES, DISHES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -138,7 +138,7 @@ function list(events, nextKey, uid = '') {
   let last = null;
   return `<ol class="events">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
-    const meta = [team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
+    const meta = [napping(e) ? `Snoozed until ${clockAt(S.snooze[e.key])}` : '', team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
     return `<li class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}</li>`;
   }).join('')}</ol>`;
 }
@@ -152,10 +152,26 @@ function lists(events, nextOf) {
   return `<div class="people">${who.map(i => `<div>${v === 'split' ? `<h4>${esc(personName(S, i))}</h4>` : ''}${list(jobsFor(events, i), nextOf(i)?.key, `-p${i}`)}</div>`).join('')}</div>`;
 }
 
+const SNOOZE = 10;
+const clockAt = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const napping = e => !S.done[e.key] && S.snooze[e.key] > Date.now();
+function asleep(events, next) {
+  const list = events.filter(e => napping(e) && e !== next);
+  return list.length ? `<ul class="asleep" aria-label="Snoozed jobs">${list.map(e => `<li><span>${esc(e.text)}<small>Snoozed until ${clockAt(S.snooze[e.key])}</small></span><button type="button" data-act="wake" data-id="${esc(e.key)}" aria-label="Do now: ${esc(e.text)}">Do now</button></li>`).join('')}</ul>` : '';
+}
+// Bring jobs back when their time is up.
+setInterval(() => {
+  const due = Object.keys(S.snooze).filter(k => S.snooze[k] <= Date.now()); if (!due.length) return;
+  const jobs = jobsOf(plan(S)).filter(e => due.includes(e.key) && !S.done[e.key]);
+  for (const k of due) delete S.snooze[k];
+  if (jobs.length) toast(`Snooze over: ${jobs.map(e => e.text).join(', ')}`);
+  redraw();
+}, 5000);
+
 function planView(p) {
   if (!p.dishes.length) return empty();
   const all = [...p.night.events, ...p.day.events], v = viewing();
-  const nextOf = i => (follow ? (i < 0 ? all : jobsFor(all, i)).find(e => !S.done[e.key]) : null);
+  const nextOf = i => (follow ? nextJob(i < 0 ? all : jobsFor(all, i), S, Date.now()) : null);
   const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: team(S) }, (_, i) => i) : [Number(v)];
   const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: team(S) }, (_, i) => [String(i), `Just ${personName(S, i)}`])];
   return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off as you go to light the fairy lights.</p><p id="count"></p>
@@ -163,7 +179,7 @@ function planView(p) {
     ${team(S) > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
     ${follow ? `<div class="cards">${cards.map(i => {
       const next = nextOf(i), name = i < 0 ? (next && team(S) > 1 ? (next.who < 0 ? 'Everyone' : personName(S, next.who)) : '') : personName(S, i);
-      return `<div class="now"><small>${name ? `${esc(name)}: ` : ''}${next ? 'next job' : 'all done'}</small><strong>${next ? `${hhmm(next.t)} ${esc(next.text)}` : 'Merry Christmas'}</strong>${next ? `<button type="button" class="btn" id="tick-${i}" data-act="tick" data-id="${esc(next.key)}">Done, show the next</button>` : ''}</div>`;
+      return `<div class="now"><small>${name ? `${esc(name)}: ` : ''}${next ? 'next job' : 'all done'}</small><strong>${next ? `${hhmm(next.t)} ${esc(next.text)}` : 'Merry Christmas'}</strong>${next ? `<div class="acts"><button type="button" class="btn" id="tick-${i}" data-act="tick" data-id="${esc(next.key)}">Done, show the next</button><button type="button" class="btn snooze" id="snooze-${i}" data-act="snooze" data-id="${esc(next.key)}">Snooze ${SNOOZE} min</button></div>` : ''}${asleep(i < 0 ? all : jobsFor(all, i), next)}</div>`;
     }).join('')}</div>` : ''}</section>
     ${p.warnings.length ? `<section class="warn"><h3>Worth a look</h3><ul>${p.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
     ${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge to defrost by <b>${when(S.date, t.at)}</b>.</p>`).join('')}
@@ -254,7 +270,7 @@ function lights(p) {
   fresh = null;
 }
 function ticked(key, el) {
-  const p = plan(S); fresh = key;
+  const p = plan(S); fresh = key; delete S.snooze[key];
   const night = p.night.events, all = jobsOf(p);
   if (all.every(e => S.done[e.key])) { fun.celebrate(); toast('Every job done. Merry Christmas!'); }
   else if (night.some(e => e.key === key) && night.every(e => S.done[e.key])) { fun.celebrate(); toast('Night-before jobs done. Put your feet up.'); }
@@ -340,9 +356,15 @@ document.addEventListener('click', e => {
   else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.') || k.startsWith(id + '~')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) for (const k of Object.keys(o)) if (k === id || k.startsWith(id + '~')) delete o[k]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);
   else if (act === 'unextra') S.extras = S.extras.filter(x => x !== id);
-  else if (act === 'undone') S.done = {};
+  else if (act === 'undone') { S.done = {}; S.snooze = {}; }
   else if (act === 'follow') { follow = !follow; keepAwake(follow); }
   else if (act === 'tick') { S.done[id] = true; ticked(id, el); }
+  else if (act === 'snooze') {
+    const job = jobsOf(plan(S)).find(e => e.key === id);
+    S.snooze[id] = Math.max(Date.now(), S.snooze[id] || 0) + SNOOZE * 60000;
+    toast(job.big || job.kind === 'oven' ? 'Snoozed. The rest of the plan does not move, so watch the clock on this one.' : `Snoozed until ${clockAt(S.snooze[id])}`);
+  }
+  else if (act === 'wake') delete S.snooze[id];
   else if (act === 'cracker') return fun.cracker();
   else if (act === 'snow') fun.setSnow(!fun.snowing);
   else if (act === 'print') return print(picked, bigType);
