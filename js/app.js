@@ -1,5 +1,5 @@
 import { CATEGORIES, DISHES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob } from './plan.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -135,11 +135,12 @@ function board(part) {
 }
 
 function list(events, nextKey, uid = '') {
+  const part = events[0]?.t < 0 ? 'n' : 'd';
   let last = null;
-  return `<ol class="events">${events.map(e => {
+  return `<ol class="events" data-who="${uid.slice(2)}" data-part="${part}">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
     const meta = [napping(e) ? `Snoozed until ${clockAt(S.snooze[e.key])}` : '', team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.where, e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
-    return `<li class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}</li>`;
+    return `<li data-key="${esc(e.key)}" class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}${e.step && !e.step.stretch && !S.done[e.key] ? `<button type="button" class="grip" id="grip-${esc(e.key + uid)}" aria-label="Move ${esc(e.text)}. Drag, or use the up and down arrow keys."><svg viewBox="0 0 16 24" width="16" height="24" fill="currentColor" aria-hidden="true"><path d="M3 4h3v3H3zM10 4h3v3h-3zM3 10.5h3v3H3zM10 10.5h3v3h-3zM3 17h3v3H3zM10 17h3v3h-3z"/></svg></button>` : ''}</li>`;
   }).join('')}</ol>`;
 }
 
@@ -174,7 +175,7 @@ function planView(p) {
   const nextOf = i => (follow ? nextJob(i < 0 ? all : jobsFor(all, i), S, Date.now()) : null);
   const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: team(S) }, (_, i) => i) : [Number(v)];
   const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: team(S) }, (_, i) => [String(i), `Just ${personName(S, i)}`])];
-  return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off as you go to light the fairy lights.</p><p id="count"></p>
+  return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off to light the fairy lights, or drag them by the dots to rearrange.</p><p id="count"></p>
     <div class="acts"><button type="button" class="btn" id="follow" data-act="follow" aria-pressed="${follow}">${follow ? 'Stop cooking mode' : 'Start cooking mode'}</button><button type="button" class="btn alt" data-act="tab" data-id="print">Print the plan</button><button type="button" class="btn alt" data-act="share">Copy link to share</button></div>
     ${team(S) > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
     ${follow ? `<div class="cards">${cards.map(i => {
@@ -185,6 +186,7 @@ function planView(p) {
     ${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge to defrost by <b>${when(S.date, t.at)}</b>.</p>`).join('')}
     ${p.night.events.length ? `<section><h3>The night before</h3>${board(p.night)}${lists(p.night.events, nextOf)}</section>` : ''}
     <section><h3>On the day</h3>${board(p.day)}${lists(p.day.events, nextOf)}</section>
+    ${Object.keys(S.moves).length + Object.keys(S.whom).length ? '<button type="button" class="quiet" data-act="unmove">Undo all moves</button>' : ''}
     ${Object.keys(S.done).length ? '<button type="button" class="quiet" data-act="undone">Clear all ticks</button>' : ''}`;
 }
 const empty = () => `<section class="intro"><h2>Nothing on the menu yet</h2><p>Tick some dishes and this fills in.</p><button type="button" class="btn" data-act="tab" data-id="menu">Choose dishes</button></section>`;
@@ -257,6 +259,53 @@ $('#view').addEventListener('wheel', e => {
 let sized = innerWidth;
 addEventListener('resize', () => { if (tab === 'plan' && innerWidth !== sized) { sized = innerWidth; draw(); } });
 document.fonts?.ready.then(() => { if (tab === 'plan') draw(); });
+
+/* ---------- dragging jobs up, down or to someone else's list ---------- */
+let drag = null;
+function drop(key, ol, to) {
+  const p = plan(S), had = new Set(p.warnings), events = [...p.night.events, ...p.day.events];
+  const keys = [...ol.children].map(li => li.dataset.key).filter(k => k !== undefined);
+  const who = ol.dataset.who === '' ? null : Number(ol.dataset.who);
+  const change = moveJob(S, p, key, keys.map(k => events.find(e => e.key === k)), to, who);
+  S = clean({ ...S, ...change });
+  const after = plan(S), bad = after.warnings.find(w => !had.has(w)), now = [...after.night.events, ...after.day.events].find(e => e.key === key);
+  toast(bad || `${now.text}: now ${hhmm(now.t)}${team(S) > 1 ? `, ${personName(S, now.who)}` : ''}`);
+}
+function track() {
+  if (!drag) return;
+  const { li, x, y } = drag, edge = 90;
+  // Scroll when held near the top or bottom of the screen.
+  if (y < edge) scrollBy(0, -(edge - y) / 6); else if (y > innerHeight - edge) scrollBy(0, (y - innerHeight + edge) / 6);
+  li.style.translate = `0 ${y + scrollY - drag.startY}px`;
+  document.querySelectorAll('.drop').forEach(el => el.classList.remove('drop', 'below'));
+  const lists = [...document.querySelectorAll('.events')].filter(ol => ol.dataset.part === drag.ol.dataset.part);
+  drag.over = lists.find(ol => { const r = ol.getBoundingClientRect(); return x >= r.left - 20 && x <= r.right + 20 && y >= r.top - 20 && y <= r.bottom + 20; }) || drag.ol;
+  const rest = [...drag.over.children].filter(el => el !== li);
+  let i = rest.findIndex(el => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  drag.to = i < 0 ? rest.length : i;
+  if (i < 0) rest.at(-1)?.classList.add('drop', 'below'); else rest[i].classList.add('drop');
+  drag.raf = requestAnimationFrame(track);
+}
+$('#view').addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.grip'); if (!grip || e.button) return;
+  e.preventDefault(); grip.focus({ preventScroll: true });
+  const li = grip.closest('li'), ol = li.parentElement;
+  drag = { li, ol, id: e.pointerId, x: e.clientX, y: e.clientY, startY: e.clientY + scrollY, from: [...ol.children].indexOf(li), key: li.dataset.key };
+  li.classList.add('dragging'); track();
+});
+addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null; cancelAnimationFrame(d.raf);
+  if (t === 'pointerup' && d.over && (d.over !== d.ol || d.to !== d.from)) drop(d.key, d.over, d.to);
+  redraw();
+});
+$('#view').addEventListener('keydown', e => {
+  const grip = e.target.closest('.grip'), by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!grip || !by) return;
+  e.preventDefault();
+  const li = grip.closest('li'), ol = li.parentElement, to = [...ol.children].indexOf(li) + by;
+  if (to >= 0 && to < ol.children.length) { drop(li.dataset.key, ol, to); redraw(); }
+});
 
 /* ---------- fairy lights: one bulb per job, lit as jobs are ticked ---------- */
 const jobsOf = p => (p.dishes.length ? [...p.night.events, ...p.day.events] : []);
@@ -356,6 +405,7 @@ document.addEventListener('click', e => {
   else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.') || k.startsWith(id + '~')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) for (const k of Object.keys(o)) if (k === id || k.startsWith(id + '~')) delete o[k]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);
   else if (act === 'unextra') S.extras = S.extras.filter(x => x !== id);
+  else if (act === 'unmove') { S.moves = {}; S.after = {}; S.whom = {}; }
   else if (act === 'undone') { S.done = {}; S.snooze = {}; }
   else if (act === 'follow') { follow = !follow; keepAwake(follow); }
   else if (act === 'tick') { S.done[id] = true; ticked(id, el); }

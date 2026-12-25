@@ -19,7 +19,7 @@ export const defaults = () => ({
   ovens: 1, rings: 4, air: 0, slow: 0, method: {}, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
   times: {}, weights: {}, foilOn: {}, foilOff: {}, place: {}, recipes: {}, frozen: false,
-  have: {}, extras: [], done: {}, snooze: {},
+  have: {}, extras: [], done: {}, snooze: {}, moves: {}, after: {}, whom: {},
 });
 
 const num = (v, lo, hi, d) => {
@@ -66,7 +66,8 @@ export function clean(raw) {
     weights: obj(raw.weights, v => num(v, 0.5, 15, undefined)),
     place: obj(raw.place, v => (['oven', 'air'].includes(v) ? v : undefined)),
     recipes: obj(raw.recipes, webLink),
-    frozen: !!raw.frozen, have: obj(raw.have, flag), done: obj(raw.done, flag), snooze: obj(raw.snooze, v => num(v, 0, 1e14, undefined)),
+    frozen: !!raw.frozen, have: obj(raw.have, flag), moves: obj(raw.moves, v => num(v, -3000, 3000, undefined)), after: obj(raw.after, flag), whom: obj(raw.whom, v => num(v, 0, 7, undefined)),
+    done: obj(raw.done, flag), snooze: obj(raw.snooze, v => num(v, 0, 1e14, undefined)),
     extras: arr(raw.extras).map(x => str(x, 80)).filter(Boolean),
   };
 }
@@ -224,24 +225,24 @@ class Kitchen {
     this.ovens[o.i].push(slot);
     return { start: o.e - o.m, end: o.e, where: this.s.ovens > 1 ? `Oven ${o.i + 1}` : 'Oven', oven: o.i, slot };
   }
+}
 
-  // One temperature per stretch, as close as possible to what the biggest item wants.
-  settle() {
-    const runs = [];
-    this.ovens.forEach((list, i) => {
-      let left = [...list].sort((a, b) => a.a - b.a);
-      while (left.length) {
-        const c = Kitchen.cluster(left.slice(1), left[0]);
-        const lo = Math.max(...c.map(x => x.t[0])), hi = Math.min(...c.map(x => x.t[1]));
-        const big = c.reduce((m, x) => (x.u > m.u ? x : m));
-        const temp = Math.min(hi, Math.max(lo, big.pref));
-        c.forEach(x => { x.temp = temp; });
-        runs.push({ oven: i, start: Math.min(...c.map(x => x.a)) + PREHEAT, end: Math.max(...c.map(x => x.b)), temp });
-        left = left.filter(x => !c.includes(x));
-      }
-    });
-    return runs;
-  }
+// One temperature per stretch, as close as possible to what the biggest item wants.
+function settle(ovens) {
+  const runs = [];
+  ovens.forEach((list, i) => {
+    let left = [...list].sort((a, b) => a.a - b.a);
+    while (left.length) {
+      const c = Kitchen.cluster(left.slice(1), left[0]);
+      const lo = Math.max(...c.map(x => x.t[0])), hi = Math.min(...c.map(x => x.t[1]));
+      const big = c.reduce((m, x) => (x.u > m.u ? x : m));
+      const temp = lo > hi ? big.pref : Math.min(hi, Math.max(lo, big.pref));
+      c.forEach(x => { x.temp = temp; });
+      runs.push({ oven: i, start: Math.min(...c.map(x => x.a)) + PREHEAT, end: Math.max(...c.map(x => x.b)), temp, clash: lo > hi });
+      left = left.filter(x => !c.includes(x));
+    }
+  });
+  return runs;
 }
 
 function run(chains, s, clearAt) {
@@ -276,7 +277,7 @@ function run(chains, s, clearAt) {
     }
     Object.assign(c, { next, after });
   }
-  const runs = kit.settle();
+  const runs = settle(kit.ovens);
   for (const x of steps) if (x.oven != null) x.temp = x.slot.temp;
   steps.sort((a, b) => a.start - b.start || a.end - b.end);
   return { steps, runs, waits, cost, failed };
@@ -300,6 +301,68 @@ function best(chains, s, clearAt) {
     if (r.cost < top.cost) top = r;
   }
   return top;
+}
+
+/* ---------- jobs moved by hand ---------- */
+
+// moves holds each moved job's start, relative to the main course (or to the start of the evening), so it
+// still makes sense if dinner moves. The rest of the plan stays put and anything that no longer works is reported.
+const refs = (s, main) => ({ d: main, n: toMin(s.nightStart) - 1440 });
+const stepKey = (part, x) => `${part}.${x.dish.key}.${x.idx}`;
+
+function applyMoves(plan, s, part, ref, due) {
+  const moved = plan.steps.filter(x => s.moves[stepKey(part, x)] != null), trouble = [];
+  if (!moved.length) return trouble;
+  for (const x of moved) {
+    const by = ref + s.moves[stepKey(part, x)] - x.start;
+    x.start += by; x.end += by; x.moved = true;
+    if (x.slot) { x.slot.a += by; x.slot.b += by; }
+  }
+  for (const d of new Set(plan.steps.map(x => x.dish))) {
+    const own = plan.steps.filter(x => x.dish === d).sort((a, b) => a.idx - b.idx);
+    own.forEach((x, i) => {
+      const before = own[i - 1], next = own[i + 1];
+      if (x.stretch && before) { x.start = before.end; x.end = Math.max(x.end, x.start); x.mins = x.end - x.start; }
+      if (next && x.end > (next.stretch ? next.end : next.start)) trouble.push(`“${x.name}” now ends at ${hhmm(x.end)}, after “${next.name}” needs to start at ${hhmm(next.start)}.`);
+      if (!next && due && x.end > due(d)) trouble.push(`“${x.name}” now ends at ${hhmm(x.end)}, which is too late for serving.`);
+      x.wait = Math.max(0, (next ? next.start : due ? due(d) : x.end) - x.end);
+    });
+  }
+  const ovens = Array.from({ length: s.ovens }, (_, i) => plan.steps.filter(x => x.oven === i).map(x => x.slot));
+  plan.runs = settle(ovens);
+  for (const x of plan.steps) if (x.oven != null) x.temp = x.slot.temp;
+  const over = (list, room) => list.some(x => Kitchen.peak(list, x.a, x.b) > room + 0.01);
+  const at = w => plan.steps.filter(x => x.where === w && x.slot).map(x => ({ a: x.start, b: x.end, u: x.slot.u }));
+  ovens.forEach((list, i) => {
+    const name = s.ovens > 1 ? `oven ${i + 1}` : 'the oven';
+    if (over(list, OVEN_SPACE)) trouble.push(`There is more in ${name} at once than will fit.`);
+    for (const q of plan.runs) if (q.oven === i && q.clash) trouble.push(`From ${hhmm(q.start)}, ${name} holds things that need different temperatures.`);
+  });
+  if (over(at('Hob'), s.rings)) trouble.push('There are more pans at once than hob rings.');
+  if (over(at('Air fryer'), s.air)) trouble.push('There is more in the air fryer at once than will fit.');
+  if (over(at('Slow cooker'), s.slow)) trouble.push('The slow cooker is needed for two things at once.');
+  plan.steps.sort((a, b) => a.start - b.start || a.end - b.end);
+  return trouble;
+}
+
+// Move a job to another place in a list. Prep swaps time slots with the prep it passes, so nobody is
+// double-booked. Anything else takes the time of the job it lands next to. Another person's list just hands it over.
+export function moveJob(s, p, key, list, to, person) {
+  const all = [...p.night.events, ...p.day.events], job = all.find(e => e.key === key);
+  const out = { moves: { ...s.moves }, after: { ...s.after }, whom: { ...s.whom } };
+  if (!job?.step) return out;
+  if (person != null && person !== job.who) { out.whom[key] = person; return out; }
+  const from = list.findIndex(e => e.key === key), up = to < from;
+  const passed = up ? list.slice(to, from) : list.slice(from + 1, to + 1);
+  if (from < 0 || !passed.length) return out;
+  const ref = refs(s, p.main), put = (e, t) => { out.moves[e.key] = t - ref[e.key[0]]; if (team(s) > 1) out.whom[e.key] = e.who; };
+  const prep = job.kind === 'prep' ? passed.filter(e => e.kind === 'prep' && e.step && e.who === job.who) : [];
+  if (prep.length) {
+    for (const e of prep) put(e, e.t + (up ? job.mins : -job.mins));
+    put(job, up ? prep[0].t : prep.at(-1).t + prep.at(-1).mins - job.mins);
+  } else put(job, (up ? passed[0] : passed.at(-1)).t);
+  if (up) delete out.after[key]; else out.after[key] = true;
+  return out;
 }
 
 export const COOKING = ['oven', 'hob', 'slow'];
@@ -336,7 +399,9 @@ export function plan(s) {
     for (const r of night.runs) { r.start += shift; r.end += shift; }
   }
 
-  const warnings = [];
+  const ref = refs(s, main);
+  const trouble = [...applyMoves(night, s, 'n', ref.n), ...applyMoves(today, s, 'd', ref.d, deadline)];
+  const warnings = [...trouble];
   for (const { d, st, wait } of today.waits) {
     if (wait === Infinity) warnings.push(`There is no room to cook ${d.name.toLowerCase()} in this kitchen. Add an oven or drop a dish.`);
     else warnings.push(`${d.name}: “${st.n}” finishes ${duration(wait)} before it is needed. Keep it covered and warm, or free up some space.`);
@@ -359,10 +424,14 @@ export function plan(s) {
     // 12 hours per kg in a fridge, ready by 6pm the day before.
     thaw.push({ dish: d, at: -360 - Math.ceil(12 * weightOf(d, s)) * 60 });
   }
-  const dayEvents = events(today, s, { sit, main, pud, dishes, hasStarter }), late = dayEvents.filter(e => e.t < 0);
+  const dayEvents = events(today, s, { sit, main, pud, dishes, hasStarter }), eveEvents = events(night, s), late = dayEvents.filter(e => e.t < 0);
+  if (Object.keys(s.moves).length || Object.keys(s.whom).length) for (const list of [dayEvents, eveEvents]) {
+    const prep = list.filter(e => e.kind === 'prep');
+    prep.forEach((e, i) => { const x = prep.slice(i + 1).find(x => x.who === e.who && x.t < e.t + e.mins); if (x) warnings.push(`${team(s) > 1 ? personName(s, e.who) : 'The cook'} has “${e.text}” and “${x.text}” at the same time.`); });
+  }
   return { dishes, sit, main, pud, hasStarter, hasPud: dishes.some(d => d.cat === 'pud'), first,
     day: { ...today, events: dayEvents.filter(e => e.t >= 0) },
-    night: { ...night, events: [...events(night, s), ...late].sort((a, b) => a.t - b.t) }, stores, warnings, thaw };
+    night: { ...night, events: [...eveEvents, ...late].sort((a, b) => a.t - b.t) }, stores, warnings, thaw };
 }
 
 // The running order: what someone actually does, at a time.
@@ -381,7 +450,7 @@ function events(p, s, meal) {
     const id = `${x.dish.key}.${x.idx}`;
     const cook = COOKING.includes(x.k);
     const where = x.where === 'Air fryer' ? `Air fryer (${x.units})` : x.where;
-    add(x.start, x.name, { where, temp: heat(x, s), mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help,
+    add(x.start, x.name, { where, temp: heat(x, s), mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help, step: x,
       kind: x.k === 'prep' ? 'prep' : x.k === 'rest' ? 'rest' : 'cook', big: cook || x.k === 'rest' });
     if (x.foil?.on && x.foil.off) add(x.end - x.foil.off, `Take the foil off the ${x.dish.name.toLowerCase().replace('whole ', '')}`,
       { where, mins: x.foil.off, note: 'Baste it, and let the skin and bacon crisp up. Put the foil back if it browns too fast.', key: id + '.foil', big: true, dish: x.dish });
@@ -409,7 +478,10 @@ function events(p, s, meal) {
     e.text = `${list} ${e.where === 'Hob' ? 'off the hob' : e.where === 'Slow cooker' ? 'out of the slow cooker' : 'out'}`;
     if (e.items.some(x => x.wait >= 10)) e.note = 'Cover and keep warm.';
   }
-  for (const e of out) e.key = (meal ? 'd.' : 'n.') + e.key;
+  for (const e of out) {
+    e.key = (meal ? 'd.' : 'n.') + e.key;
+    if (s.moves[e.key] != null) e.order = s.after[e.key] ? 7 : 0;
+  }
   out.sort((a, b) => a.t - b.t || a.order - b.order);
   assign(out, p.steps, s);
   return out;
@@ -421,19 +493,20 @@ function assign(list, steps, s) {
   // Helpers only ever get non-cooking jobs, and take all of those off the cooks.
   const able = e => [...busy.keys()].filter(i => (e.help && s.helpers ? i >= s.cooks : i < s.cooks));
   // Prep first: it ties someone up, and there is never more of it at once than there are cooks.
-  for (const e of list.filter(e => e.kind === 'prep')) {
-    const end = e.t + e.mins;
-    const free = able(e).filter(i => busy[i].every(([a, b]) => b <= e.t || a >= end));
-    const who = free.sort((a, b) => load[a] - load[b] || a - b)[0];
-    busy[who].push([e.t, end]); load[who] += e.mins; owner[e.dish.id] = who; e.who = who;
-    const st = steps.find(x => x.dish === e.dish && x.k === 'prep' && x.name === e.text); if (st) st.who = who;
+  const take = (e, who) => { busy[who].push([e.t, e.t + e.mins]); load[who] += e.mins; owner[e.dish.id] = who; e.who = who; e.step.who = who; };
+  const pinned = e => (s.whom[e.key] < n ? s.whom[e.key] : null);
+  const prep = list.filter(e => e.kind === 'prep');
+  for (const e of prep) if (pinned(e) != null) take(e, pinned(e));
+  for (const e of prep) if (pinned(e) == null) {
+    const clash = i => busy[i].some(([a, b]) => a < e.t + e.mins && b > e.t) ? 1 : 0;
+    take(e, able(e).sort((a, b) => clash(a) - clash(b) || load[a] - load[b] || a - b)[0]);
   }
   // Then the quick jobs, to whoever has free hands, ideally the person already on that dish.
   for (const e of list.filter(e => e.kind !== 'prep')) {
     if (e.kind === 'serve' || e.key.endsWith('.dishup')) { e.who = -1; continue; }
     const dish = (e.dish || e.items?.[0].dish)?.id;
     const score = i => (busy[i].some(([a, b]) => a < e.t && b > e.t) ? 100 : 0) + (owner[dish] === i ? 0 : 1.5) + quick[i] * 0.5;
-    const who = able(e).sort((a, b) => score(a) - score(b) || a - b)[0];
+    const who = pinned(e) ?? able(e).sort((a, b) => score(a) - score(b) || a - b)[0];
     quick[who] += 1; e.who = who; if (dish && owner[dish] == null) owner[dish] = who;
   }
 }

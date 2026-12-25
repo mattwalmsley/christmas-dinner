@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, jobsFor, team, personName } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -175,4 +175,36 @@ test('snoozing shows the job after, and brings the snoozed one back', () => {
   const two = [a, b]; s.snooze[b.key] = 1500;
   assert.equal(nextJob(two, s, 1000).key, b.key);
   assert.equal(nextJob([], s, 1000), undefined);
+});
+
+test('moving prep swaps slots without double-booking', () => {
+  const s = defaults(), p = plan(s), ev = p.day.events, name = 'Roll the sausages in bacon';
+  const from = ev.findIndex(e => e.text === name), to = ev.findIndex(e => e.text === 'Lay the table');
+  const s2 = clean({ ...s, ...moveJob(s, p, ev[from].key, ev, to) }), q = plan(s2);
+  assert.equal(q.day.events.find(e => e.text === name).t, ev[to].t);
+  assert.deepEqual(q.warnings, []); check(q, s2);
+  // Moving dinner takes the moved job with it.
+  assert.equal(plan({ ...s2, serve: '14:45' }).day.events.find(e => e.text === name).t, ev[to].t + 60);
+  // And back down again.
+  const list = q.day.events, a = list.findIndex(e => e.text === name), b = list.findIndex(e => e.text === 'Chop the gravy veg');
+  const s3 = clean({ ...s2, ...moveJob(s2, q, list[a].key, list, b) }); check(plan(s3), s3);
+});
+
+test('moving a cooking job moves its finish, and broken plans are reported', () => {
+  const s = defaults(), p = plan(s), ev = p.day.events, go = (text, target) => {
+    const s2 = clean({ ...s, ...moveJob(s, p, ev.find(e => e.text === text).key, ev, ev.findIndex(e => e.text === target)) }); return plan(s2);
+  };
+  const early = go('Cook the pigs in blankets', 'Roast the potatoes');
+  assert.equal(hhmm(find(early, 'Cook the pigs in blankets').start), '12:50');
+  assert.ok(early.day.events.some(e => e.kind === 'out' && hhmm(e.t) === '13:15' && e.text.startsWith('Pigs')));
+  assert.ok(go('Peel and halve the potatoes', 'Slice the quick carrots thinly').warnings.length === 0);
+  assert.ok(go('Boil the potatoes', 'Christmas dinner is served').warnings.some(w => w.includes('Boil the potatoes')));
+  assert.ok(go('Cook the pigs in blankets', 'Roll the prunes in bacon').warnings.length > 0);
+});
+
+test('jobs can be handed to someone else', () => {
+  const s = { ...defaults(), cooks: 2, helpers: 1 }, p = plan(s), job = p.day.events.find(e => e.kind === 'prep' && e.who === 0);
+  const q = plan(clean({ ...s, ...moveJob(s, p, job.key, jobsFor(p.day.events, 2), 0, 2) }));
+  assert.equal(q.day.events.find(e => e.key === job.key).who, 2);
+  assert.doesNotThrow(() => plan(clean({ ...s, cooks: 1, helpers: 0, whom: { [job.key]: 2 } })));
 });
