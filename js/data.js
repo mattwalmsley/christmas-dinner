@@ -15,6 +15,8 @@
 //   hold  minutes it can wait afterwards before it suffers
 //   late  must be done just before the next step rather than well ahead
 //   (a dish can also have ends: minutes before the main course, or 'after' the main course)
+//   core  temperature the middle of the meat must reach, or 'beef' to follow the chosen doneness.
+//         A dish's probe says where to measure.
 //   onlyNb  only needed if the earlier steps were done the night before
 //   foil  minutes at the end of roasting with the foil off; the rest is covered
 //   help  a non-cooking job, given to a helper when there is one
@@ -42,69 +44,75 @@ const crownSlow = slow('Slow cook the turkey crown', 270, 480, 'Sit it on the on
 const beefSlow = slow('Slow cook the beef', 300, 480, 'Add the veg and stock. Brisket or silverside suits this better than a lean roasting joint.');
 const glazeHam = ahead => [
   { k: 'prep', n: 'Score, stud and glaze the ham', m: 15, nb: ahead ? 'Carry straight on to the oven.' : undefined, late: true, d: 'Lift off the skin, leaving the fat on.' },
-  { k: 'oven', n: 'Bake the glazed ham', m: 30, t: [165, 210, 190], u: 2, nb: ahead ? 'Cool, then wrap and refrigerate. Serve cold.' : undefined, hold: 60, d: 'Check it has reached 75°C in the middle.' },
+  { k: 'oven', n: 'Bake the glazed ham', core: 75, m: 30, t: [165, 210, 190], u: 2, nb: ahead ? 'Cool, then wrap and refrigerate. Serve cold.' : undefined, hold: 60, d: 'Check it has reached 75°C in the middle.' },
   { k: 'prep', n: 'Slice the ham', m: 10, late: true, hold: 20 },
 ];
 
 const poultry = kg => 20 * kg + (kg < 4 ? 70 : 90);
 
+// Beef can be served pink. out is when to take it from the oven, eat is what it climbs to while resting.
+export const BEEF = {
+  rare: { name: 'Rare', out: 50, eat: 55, time: 0.75 }, mediumrare: { name: 'Medium rare', out: 55, eat: 60, time: 0.87 },
+  medium: { name: 'Medium', out: 60, eat: 65, time: 1 }, well: { name: 'Well done', out: 70, eat: 75, time: 1.2 },
+};
+
 export const DISHES = [
-  { id: 'turkey', name: 'Whole turkey', cat: 'main', on: true, method: 'Roast, foil on then off',
+  { id: 'turkey', name: 'Whole turkey', cat: 'main', on: true, method: 'Roast, foil on then off', probe: 'Thickest part of the breast, and the inside of the thigh. Keep clear of the bone.',
     weight: { pp: 0.5, min: 3, max: 10, mins: poultry }, poultry: true,
     ing: ['Whole turkey|W|kg|meat', 'Smoked streaky bacon|1|rashers|meat', 'Butter|12|g|chill', 'Red wine|15|ml|drink', 'Garlic salt|0||check', 'Kitchen foil|0||check'],
     steps: [
       { k: 'prep', n: 'Butter the turkey and lay bacon on top', m: 15, nb: 'Cover and keep on the bottom shelf of the fridge.', d: 'Take out the giblets for the gravy. Rub butter under and over the skin, season with garlic salt, cover the breast with streaky bacon and add a splash of red wine to the tin.' },
       { k: 'rest', n: 'Turkey out of the fridge', m: 60, d: 'Takes the chill off so it cooks evenly.', hold: 15 },
-      { k: 'oven', n: 'Roast the turkey', m: 'weight', t: [155, 170, 160], u: 6, hold: 60, foil: 40, d: 'It is done when the thickest part of the thigh and breast reaches 75°C and the juices run clear. If your label gives a different time, use that.' },
-      { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Check it has reached 75°C first. Pour the juices into the gravy.' },
+      { k: 'oven', n: 'Roast the turkey', core: 75, m: 'weight', t: [155, 170, 160], u: 6, hold: 60, foil: 40, d: 'It is done when the thickest part of the thigh and breast reaches 75°C and the juices run clear. If your label gives a different time, use that.' },
+      { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Pour the juices into the gravy.' },
       { k: 'prep', n: 'Carve the turkey', m: 15, late: true, hold: 5 },
     ],
     methods: [{ id: 'flat', name: 'Spatchcock, roast flat', steps: [
       { k: 'prep', n: 'Flatten the turkey, butter it and lay bacon on top', m: 25, nb: 'Cover and keep on the bottom shelf of the fridge.', d: 'Take out the giblets, cut out the backbone with strong scissors, turn over and press flat. A butcher will do this for you.' },
       { k: 'rest', n: 'Turkey out of the fridge', m: 45, hold: 15 },
-      { k: 'oven', n: 'Roast the flattened turkey', m: kg => 12 * kg + 40, t: [170, 190, 180], u: 6, hold: 45, d: 'Cooks much faster than a whole bird, so start checking early. Done when the thickest parts reach 75°C.' },
+      { k: 'oven', n: 'Roast the flattened turkey', core: 75, m: kg => 12 * kg + 40, t: [170, 190, 180], u: 6, hold: 45, d: 'Cooks much faster than a whole bird, so start checking early. Done when the thickest parts reach 75°C.' },
       { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Pour the juices into the gravy.' },
       { k: 'prep', n: 'Carve the turkey', m: 15, late: true, hold: 5 },
     ] }] },
-  { id: 'crown', name: 'Turkey crown', cat: 'main', method: 'Roast, foil on then off', weight: { pp: 0.3, min: 1.5, max: 5, mins: poultry }, poultry: true,
+  { id: 'crown', name: 'Turkey crown', cat: 'main', method: 'Roast, foil on then off', weight: { pp: 0.3, min: 1.5, max: 5, mins: poultry }, poultry: true, probe: 'Thickest part of the breast, clear of the bone.',
     ing: ['Turkey crown|W|kg|meat', 'Smoked streaky bacon|1|rashers|meat', 'Butter|10|g|chill', 'Garlic salt|0||check', 'Kitchen foil|0||check'],
     steps: [
       { k: 'prep', n: 'Butter the crown and lay bacon on top', m: 10, nb: 'Cover and keep on the bottom shelf of the fridge.' },
       { k: 'rest', n: 'Crown out of the fridge', m: 45, hold: 15 },
-      { k: 'oven', n: 'Roast the turkey crown', m: 'weight', t: [155, 170, 160], u: 4, hold: 45, foil: 30, d: 'Done when the thickest part reaches 75°C. If your label gives a different time, use that.' },
+      { k: 'oven', n: 'Roast the turkey crown', core: 75, m: 'weight', t: [155, 170, 160], u: 4, hold: 45, foil: 30, d: 'Done when the thickest part reaches 75°C. If your label gives a different time, use that.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 30, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
     ],
     methods: ['high', 'low'].map(x => ({ id: x, name: `Slow cooker on ${x}, then crisp`, needs: 'slow', ing: ['Onions|0.25||veg', 'Chicken stock cubes|0||check'], steps: [
       { k: 'prep', n: 'Season the crown and slice the onion', m: 10, late: true },
       crownSlow[x],
-      { k: 'oven', n: 'Crisp the skin of the crown', m: 15, t: [190, 220, 200], u: 4, hold: 30, d: 'Check it has reached 75°C in the middle.' },
+      { k: 'oven', n: 'Crisp the skin of the crown', core: 75, m: 15, t: [190, 220, 200], u: 4, hold: 30, d: 'Check it has reached 75°C in the middle.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 20, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
     ] })).concat({ id: 'air', name: 'Air fryer', needs: 'air', steps: [
       { k: 'prep', n: 'Butter and season the crown', m: 10, nb: 'Cover and keep on the bottom shelf of the fridge.' },
       { k: 'rest', n: 'Crown out of the fridge', m: 30, hold: 15 },
-      { k: 'air', n: 'Air fry the turkey crown', m: kg => 30 * kg + 20, temp: 165, fit: 99, hold: 30, d: 'Check that it fits with space around it. Turn once. Done when the thickest part reaches 75°C.' },
+      { k: 'air', n: 'Air fry the turkey crown', core: 75, m: kg => 30 * kg + 20, temp: 165, fit: 99, hold: 30, d: 'Check that it fits with space around it. Turn once. Done when the thickest part reaches 75°C.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 20, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
     ] }) },
-  { id: 'beef', name: 'Beef', cat: 'main', method: 'Roast', weight: { pp: 0.25, min: 1, max: 5, mins: kg => 45 * kg + 20 },
+  { id: 'beef', name: 'Beef', cat: 'main', method: 'Roast', weight: { pp: 0.25, min: 1, max: 5, mins: kg => 45 * kg + 20 }, probe: 'Centre of the thickest part.',
     ing: ['Beef roasting joint|W|kg|meat', 'English mustard|0||check', 'Olive oil|0||check'],
     steps: [
       { k: 'rest', n: 'Beef out of the fridge', m: 45, hold: 15 },
       { k: 'prep', n: 'Season the beef and rub with mustard', m: 5, late: true },
-      { k: 'oven', n: 'Roast the beef', m: 'weight', t: [155, 180, 170], u: 3, hold: 30, d: 'For medium, take it out when the middle reaches about 55°C; it carries on cooking as it rests.' },
+      { k: 'oven', n: 'Roast the beef', core: 'beef', m: 'weight', t: [155, 180, 170], u: 3, hold: 30, d: 'It carries on cooking as it rests.' },
       { k: 'rest', n: 'Beef out, rest under foil', m: 20, stretch: true },
       { k: 'prep', n: 'Carve the beef', m: 10, late: true, hold: 5 },
     ],
     methods: ['high', 'low'].map(x => ({ id: x, name: `Slow cooker on ${x}`, needs: 'slow', ing: ['Carrots|50|g|veg', 'Onions|0.25||veg', 'Beef stock cubes|0||check'], steps: [
       { k: 'prep', n: 'Season the beef and chop its veg', m: 10, late: true },
       { k: 'hob', n: 'Brown the beef all over', m: 10, hold: 5 },
-      beefSlow[x],
+      { ...beefSlow[x], core: 90 },
       { k: 'rest', n: 'Beef out, rest under foil', m: 15, stretch: true, d: 'The liquid makes a good gravy.' },
       { k: 'prep', n: 'Carve the beef', m: 10, late: true, hold: 5 },
     ] })) },
-  { id: 'ham', name: 'Ham', cat: 'main', method: 'Boil, then glaze', weight: { pp: 0.2, min: 1, max: 5, mins: kg => 45 * kg + 20 },
+  { id: 'ham', name: 'Ham', cat: 'main', method: 'Boil, then glaze', weight: { pp: 0.2, min: 1, max: 5, mins: kg => 45 * kg + 20 }, probe: 'Centre of the thickest part, clear of any bone.',
     ing: ['Gammon joint|W|kg|meat', 'Honey|10|g|cup', 'English mustard|0||check', 'Cloves|0||check'],
     steps: [
       { k: 'hob', n: 'Simmer the gammon', m: 'weight', nb: 'Carry straight on to the glaze.', hold: 60, d: 'Start in cold water and time it from when it reaches a simmer.' },
@@ -125,15 +133,15 @@ export const DISHES = [
       { k: 'oven', n: 'Bake the nut roast', m: 45, t: [165, 205, 180], u: 1, hold: 20, af: { m: 35, t: 165, fit: 6 }, d: 'Keep it on its own tray, away from the meat.' },
     ] },
 
-  { id: 'pigs', name: 'Pigs in blankets', cat: 'trim', method: 'Oven or air fryer', on: true,
+  { id: 'pigs', name: 'Pigs in blankets', cat: 'trim', method: 'Oven or air fryer', on: true, probe: 'Middle of the fattest sausage.',
     ing: ['Chipolatas|2||meat', 'Smoked streaky bacon|2|rashers|meat'],
     steps: [
       { k: 'prep', n: 'Roll the sausages in bacon', m: 15, nb: 'Lay on a tray, cover and refrigerate.' },
-      { k: 'oven', n: 'Cook the pigs in blankets', m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 5 }, d: 'Turn once. No pink in the middle.' },
+      { k: 'oven', n: 'Cook the pigs in blankets', core: 75, m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 5 }, d: 'Turn once. No pink in the middle.' },
     ],
     methods: [{ id: 'hob', name: 'Fry on the hob', steps: [
       { k: 'prep', n: 'Roll the sausages in bacon', m: 15, nb: 'Lay on a tray, cover and refrigerate.' },
-      { k: 'hob', n: 'Fry the pigs in blankets', m: 20, hold: 15, d: 'Medium heat, turning often. No pink in the middle.' },
+      { k: 'hob', n: 'Fry the pigs in blankets', core: 75, m: 20, hold: 15, d: 'Medium heat, turning often. No pink in the middle.' },
     ] }] },
   { id: 'stuffing', name: 'Stuffing balls', cat: 'trim', on: true,
     ing: ['Sage and onion stuffing mix (170 g)|0.125|packs|cup', 'Vegetable oil|0||check'],
@@ -141,11 +149,11 @@ export const DISHES = [
       { k: 'prep', n: 'Make and roll the stuffing balls', m: 15, nb: 'Lay on a greased tray, cover and refrigerate.', d: 'For each 170 g pack, stir in 350 ml boiling water and leave for 5 minutes to thicken. Cool until you can handle it, then roll with damp hands. If your pack says something different, follow that.' },
       { k: 'oven', n: 'Cook the stuffing balls', m: 25, t: [180, 210, 180], u: 1, hold: 25, af: { m: 14, t: 180, fit: 6 }, d: 'On a greased tray. Piping hot in the middle.' },
     ] },
-  { id: 'meatballs', name: 'Sausage meat balls', cat: 'trim', on: true,
+  { id: 'meatballs', name: 'Sausage meat balls', cat: 'trim', on: true, probe: 'Middle of the biggest one.',
     ing: ['Sausage meat|60|g|meat'],
     steps: [
       { k: 'prep', n: 'Roll the sausage meat balls', m: 10, nb: 'Lay on a tray, cover and refrigerate.' },
-      { k: 'oven', n: 'Cook the sausage meat balls', m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 6 }, d: 'Cut one open to check there is no pink.' },
+      { k: 'oven', n: 'Cook the sausage meat balls', core: 75, m: 25, t: [180, 210, 200], u: 1, hold: 25, af: { m: 15, t: 180, fit: 6 }, d: 'Cut one open to check there is no pink.' },
     ] },
   { id: 'prunes', name: 'Prunes in bacon', cat: 'trim', on: true,
     ing: ['Pitted prunes|2||cup', 'Smoked streaky bacon|1|rashers|meat'],

@@ -27,3 +27,5 @@ There is nothing to build. `npm start` serves it at http://localhost:8000 and `n
 In the repository's Settings, under Pages, set Source to "GitHub Actions". Each push to `main` then runs the tests and publishes the site.
 
 Font: Schibsted Grotesk, under the SIL Open Font License (`fonts/OFL.txt`).
+
+On the day, the Plan tab compares what you have ticked with the schedule. Jobs left unticked are treated as a question, so you can do several and tick them together. It shows when dinner is likely to be ready and can move it back. Meat jobs show the temperature to reach in the middle.

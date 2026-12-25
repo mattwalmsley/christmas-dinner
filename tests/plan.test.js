@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, toFile, fromFile, placesFor, putIn, setAhead, jobsFor, team, personName } from '../js/plan.js';
+import { defaults, plan, shopping, clean, encode, decode, hhmm, amount, christmas, OVEN_SPACE, allDishes, nextJob, moveJob, toFile, fromFile, placesFor, putIn, setAhead, meatTemps, jobsFor, team, personName } from '../js/plan.js';
 import { DISHES } from '../js/data.js';
 
 const find = (p, name) => p.day.steps.find(x => x.name === name);
@@ -249,4 +249,19 @@ test('one dish can move to the night before on its own, and back', () => {
   assert.deepEqual([...new Set(plan(b).night.steps.map(x => x.dish.id))], ['gravy']);
   const c = setAhead(b, 'gravy', false);
   assert.equal(c.night, false); assert.deepEqual(plan(c).day.events.map(e => e.key), plan(s).day.events.map(e => e.key));
+});
+
+test('every meat has a target temperature, whatever the method', () => {
+  for (const id of ['turkey', 'crown', 'beef', 'ham', 'pigs', 'meatballs']) {
+    const d = DISHES.find(x => x.id === id);
+    for (const m of ['', ...(d.methods || []).map(x => x.id)]) {
+      const s = { ...defaults(), dishes: { [id]: true }, method: { [id]: m }, slow: 1, air: 2 }, [t] = meatTemps(plan(s), s);
+      assert.ok(t.core >= (id === 'beef' ? 50 : 75) && t.probe, `${id} ${m}`);
+    }
+  }
+  const s = { ...defaults(), dishes: { beef: true } }, rare = { ...s, beef: 'rare' };
+  assert.equal(meatTemps(plan(rare), rare)[0].core, 50);
+  assert.ok(find(plan(rare), 'Roast the beef').mins < find(plan(s), 'Roast the beef').mins);
+  assert.ok(plan(defaults()).day.events.find(e => e.text === 'Turkey out, rest under foil').note.startsWith('Check it has reached 75°C'));
+  assert.ok(plan(defaults()).day.events.some(e => e.kind === 'out' && e.note.includes('sausage meat balls 75°C')));
 });

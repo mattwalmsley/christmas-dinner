@@ -1,5 +1,6 @@
-import { CATEGORIES, DISHES } from './data.js';
-import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, heat, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob, toFile, fromFile, homeStep, placesFor, putIn, isAhead, setAhead } from './plan.js';
+import { CATEGORIES, DISHES, BEEF } from './data.js';
+import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, heat, amount, encode, decode, personName, team, jobsFor, nextJob, moveJob, toFile, fromFile, homeStep, placesFor, putIn, isAhead, setAhead, meatTemps } from './plan.js';
+import { progress, implied, putBack } from './progress.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
 
@@ -79,6 +80,7 @@ function details(d) {
   const edited = d.steps.some((_, i) => S.times[`${d.key}.${i}`] != null) || [S.weights, S.foilOn, S.foilOff].some(o => o[d.id] != null || o[d.key] != null);
   return `<div class="details">
     ${d.weight ? `<label class="field"><span>Weight in kg<small>Sets the roasting time</small></span><input type="number" id="w-${d.id}" data-act="weight" data-id="${d.id}" min="0.5" max="15" step="0.1" value="${weightOf(d, S)}"></label>` : ''}
+    ${d.steps.some(st => st.core === 'beef') ? `<label class="field"><span>How do you like it?</span><select id="beef" data-act="beef">${Object.entries(BEEF).map(([id, x]) => `<option value="${id}" ${S.beef === id ? 'selected' : ''}>${x.name}, ${x.out}°C</option>`).join('')}</select></label>` : ''}
     ${d.steps.map((st, i) => st.onlyNb && !(S.night && !S.nightOff[d.id]) ? '' : st.foil ? foilFields(d, i) : `<label class="field"><span>${esc(st.n)}</span><span class="mins"><input type="number" id="t-${d.id}-${i}" data-act="time" data-id="${d.key}.${i}" min="0" max="900" step="5" inputmode="numeric" value="${stepMinutes(d, i, S)}"> min</span></label>`).join('')}
     ${af && S.air ? `<label class="field"><span>Cook in</span><select id="p-${d.id}" data-act="place" data-id="${d.id}">${[['', 'Whichever suits'], ['oven', 'Oven'], ['air', 'Air fryer']].map(([v, n]) => `<option value="${v}" ${(S.place[d.id] || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
     ${d.cat === 'table' ? '' : `<label class="link"><span>Your recipe link</span><input type="url" id="r-${d.id}" data-act="recipe" data-id="${d.id}" value="${esc(S.recipes[d.id] || '')}" placeholder="https://" autocomplete="off"></label>
@@ -222,7 +224,7 @@ function list(events, nextKey, uid = '') {
   return `<ol class="events" data-who="${uid.slice(2)}" data-part="${part}">${events.map(e => {
     const t = hhmm(e.t), show = t !== last; last = t;
     const meta = [napping(e) ? `Snoozed until ${clockAt(S.snooze[e.key])}` : '', team(S) > 1 && !uid ? (e.who < 0 ? 'Everyone' : personName(S, e.who)) : '', e.temp, e.mins ? duration(e.mins) : ''].filter(Boolean).join(', ');
-    return `<li data-key="${esc(e.key)}" class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), tag(e.where) + esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}${e.step && !e.step.stretch && !S.done[e.key] ? `<button type="button" class="grip" id="grip-${esc(e.key + uid)}" aria-label="Move ${esc(e.text)}. Drag, or use the up and down arrow keys.">${DOTS}</button>` : ''}</li>`;
+    return `<li data-key="${esc(e.key)}" class="${e.kind} ${show ? 'new' : ''} ${S.done[e.key] ? 'done' : ''} ${e.key === nextKey ? 'next' : ''}" ${''}><time>${show ? t : ''}</time>${check('done', e.key, S.done[e.key], esc(e.text), tag(e.where) + (e.core ? `<span class="tag core">Middle ${e.core}°C</span>` : '') + esc(meta) + (e.note ? `<em>${esc(e.note)}</em>` : ''), uid)}${e.step && !e.step.stretch && !S.done[e.key] ? `<button type="button" class="grip" id="grip-${esc(e.key + uid)}" aria-label="Move ${esc(e.text)}. Drag, or use the up and down arrow keys.">${DOTS}</button>` : ''}</li>`;
   }).join('')}</ol>`;
 }
 
@@ -251,13 +253,35 @@ setInterval(() => {
   redraw();
 }, 5000);
 
+function temps(p) {
+  const list = meatTemps(p, S); if (!list.length) return '';
+  return `<section class="temps"><h3>Meat temperatures to hit</h3><ul>${list.map(t => `<li><b>${t.core}°C</b><div><strong>${esc(t.dish.name)}</strong><small>${esc(t.probe)} ${esc(t.extra)}</small></div></li>`).join('')}</ul>
+    <p class="small">Measure in the middle, just before it comes out. 70°C held for 2 minutes is as safe as 75°C.${list.some(t => t.dish.id === 'beef' && t.core < 70) ? ' Pink beef is only for whole joints, not rolled or stuffed ones, and is best avoided for anyone pregnant, very young, elderly or unwell.' : ''}</p></section>`;
+}
+
+// Expected against scheduled. Asks about unticked jobs rather than assuming they were missed.
+let showDue = false;
+function progressCard(p) {
+  const g = progress(p, S, Date.now()); if (!g) return '';
+  const n = g.due.length, about = hhmm(g.serve);
+  const guess = g.guesses.map(x => `<p>Assuming “${esc(x.name)}” started at about ${hhmm(x.at)}, when you ticked it. <button type="button" class="quiet" data-act="ontime" data-id="${esc(x.key)}">It started on time</button></p>`).join('');
+  if (!n && !g.late) return `<div class="track good"><strong>${g.ahead ? `Ahead by about ${duration(g.ahead)} of prep` : 'On track'}</strong><p>Heading for ${S.serve}, as planned.</p>${guess}</div>`;
+  const effect = g.late ? `Dinner would be about ${about}, ${duration(g.late)} later than planned${g.cause ? `, because of the ${esc(g.cause.name.toLowerCase())}` : ''}.` : `There is still time: dinner stays at ${S.serve}.`;
+  return `<div class="track ${g.late ? 'late' : 'ask'}"><strong>${n ? `${n} job${n > 1 ? 's' : ''} should be done by now. ${n > 1 ? 'Are they' : 'Is it'}?` : `Running about ${duration(g.late)} late`}</strong>
+    <p>${n ? `If ${n > 1 ? 'they still need' : 'it still needs'} doing, ` : ''}${n ? effect[0].toLowerCase() + effect.slice(1) : effect}</p>${guess}
+    <div class="acts">${n ? `<button type="button" class="btn" id="caught" data-act="caughtup">${n > 1 ? `Yes, tick all ${n}` : 'Yes, tick it'}</button>${n > 1 ? `<button type="button" class="btn alt" id="which" data-act="which" aria-expanded="${showDue}">${showDue ? 'Hide the list' : 'Only some of them'}</button>` : ''}` : ''}
+    ${g.late ? `<button type="button" class="btn alt" id="putback" data-act="putback" data-by="${g.late}">Move dinner to ${about}</button>` : ''}</div>
+    ${n && (showDue || n === 1) ? `<ul>${g.due.map(e => `<li>${check('done', e.key, false, esc(e.text), `${tag(e.where)}planned for ${hhmm(e.t)}`, '-due')}</li>`).join('')}</ul>` : ''}</div>`;
+}
+setInterval(() => { if (tab === 'plan' && !drag && !document.hidden && !document.querySelector('dialog[open]')) redraw(); }, 30000);
+
 function planView(p) {
   if (!p.dishes.length) return empty();
   const all = [...p.night.events, ...p.day.events], v = viewing();
   const nextOf = i => (follow ? nextJob(i < 0 ? all : jobsFor(all, i), S, Date.now()) : null);
   const cards = v === 'all' ? [-1] : v === 'split' ? Array.from({ length: team(S) }, (_, i) => i) : [Number(v)];
   const views = [['all', 'One list'], ['split', 'Person by person'], ...Array.from({ length: team(S) }, (_, i) => [String(i), `Just ${personName(S, i)}`])];
-  return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off to light the fairy lights, or drag them by the dots to rearrange.</p><p id="count"></p>
+  return `<section class="intro"><h2>${longDate(S.date)}</h2><p>First job at ${hhmm(p.first)}, ${p.hasStarter ? 'starter' : 'dinner'} at ${S.serve}${p.hasStarter ? `, main course at ${hhmm(p.main)}` : ''}${p.hasPud ? `, pudding at ${hhmm(p.pud)}` : ''}. Tick jobs off to light the fairy lights, or drag them by the dots to rearrange.</p><p id="count"></p>${progressCard(p)}
     <div class="acts"><button type="button" class="btn" id="follow" data-act="follow" aria-pressed="${follow}">${follow ? 'Stop cooking mode' : 'Start cooking mode'}</button><button type="button" class="btn alt" data-act="tab" data-id="print">Print the plan</button><button type="button" class="btn alt" data-act="share">Copy link to share</button></div>
     ${team(S) > 1 ? `<div class="views" role="group" aria-label="Show">${views.map(([id, n]) => `<button type="button" id="view-${id}" data-act="view" data-id="${id}" aria-pressed="${v === id}">${esc(n)}</button>`).join('')}</div>` : ''}
     ${follow ? `<div class="cards">${cards.map(i => {
@@ -268,6 +292,7 @@ function planView(p) {
     ${p.thaw.map(t => `<p class="note">Move the ${esc(t.dish.name.toLowerCase())} to the fridge to defrost by <b>${when(S.date, t.at)}</b>.</p>`).join('')}
     ${p.night.events.length ? `<section><h3>The night before</h3>${board(p.night)}${lists(p.night.events, nextOf)}</section>` : ''}
     <section><h3>On the day</h3>${board(p.day)}${lists(p.day.events, nextOf)}</section>
+    ${temps(p)}
     ${Object.keys(S.moves).length + Object.keys(S.whom).length ? '<button type="button" class="quiet" data-act="unmove">Undo all moves</button>' : ''}
     ${Object.keys(S.done).length ? '<button type="button" class="quiet" data-act="undone">Clear all ticks</button>' : ''}`;
 }
@@ -413,7 +438,10 @@ function lights(p) {
   fresh = null;
 }
 function ticked(key, el) {
-  const p = plan(S); fresh = key; delete S.snooze[key];
+  const p = plan(S); fresh = key; delete S.snooze[key]; S.at[key] = Date.now();
+  const also = implied(p, key).filter(k => !S.done[k]);
+  for (const k of also) { S.done[k] = true; delete S.snooze[k]; }
+  if (also.length) toast(`Also ticked ${also.length} earlier job${also.length > 1 ? 's' : ''} that must be done by now`);
   const night = p.night.events, all = jobsOf(p);
   if (all.every(e => S.done[e.key])) { fun.celebrate(); toast('Every job done. Merry Christmas!'); }
   else if (night.some(e => e.key === key) && night.every(e => S.done[e.key])) { fun.celebrate(); toast('Night-before jobs done. Put your feet up.'); }
@@ -464,7 +492,7 @@ document.addEventListener('change', e => {
   const el = e.target, { act, id } = el.dataset;
   if (!act) return;
   if (act === 'dish') flip(S.dishes, id, el.checked);
-  else if (act === 'done') { flip(S.done, id, el.checked); if (el.checked) ticked(id, el.nextElementSibling); }
+  else if (act === 'done') { flip(S.done, id, el.checked); if (!el.checked) delete S.at[id]; if (el.checked) ticked(id, el.nextElementSibling); }
   else if (act === 'have') flip(S.have, id, el.checked);
   else if (act === 'name') { const [key, i] = id.split('.'), list = [...S[key]]; list[i] = el.value; S = clean({ ...S, [key]: list }); }
   else if (act === 'flag') { S[id] = el.checked; if (id === 'night') S.nightOff = {}; }
@@ -478,6 +506,7 @@ document.addEventListener('change', e => {
     const url = webLink(el.value);
     if (url) S.recipes[id] = url; else { delete S.recipes[id]; if (el.value.trim()) toast('That link needs to start with https://'); }
   }
+  else if (act === 'beef') S.beef = el.value;
   else if (act === 'method') {
     if (el.value) S.method[id] = el.value; else delete S.method[id];
     const kit = DISHES.find(d => d.id === id).methods.find(m => m.id === el.value)?.needs;
@@ -504,9 +533,21 @@ document.addEventListener('click', e => {
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);
   else if (act === 'unextra') S.extras = S.extras.filter(x => x !== id);
   else if (act === 'unmove') { S.moves = {}; S.after = {}; S.whom = {}; }
-  else if (act === 'undone') { S.done = {}; S.snooze = {}; }
+  else if (act === 'undone') { S.done = {}; S.at = {}; S.snooze = {}; }
   else if (act === 'follow') { follow = !follow; keepAwake(follow); }
   else if (act === 'tick') { S.done[id] = true; ticked(id, el); }
+  else if (act === 'which') showDue = !showDue;
+  else if (act === 'ontime') delete S.at[id];
+  else if (act === 'caughtup') {
+    // Done earlier, at some unknown time: tick them without claiming they happened now.
+    const g = progress(plan(S), S, Date.now());
+    for (const e of g?.due || []) { S.done[e.key] = true; fresh = e.key; }
+    showDue = false; fun.burstFrom(el, 60, 8); toast('All caught up');
+  }
+  else if (act === 'putback') {
+    S = clean(putBack(plan(S), S, Number(el.dataset.by)));
+    toast(`Dinner is now at ${S.serve}. Anything already cooking keeps its own times.`);
+  }
   else if (act === 'snooze') {
     const job = jobsOf(plan(S)).find(e => e.key === id);
     S.snooze[id] = Math.max(Date.now(), S.snooze[id] || 0) + SNOOZE * 60000;
