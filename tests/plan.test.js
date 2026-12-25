@@ -12,6 +12,7 @@ function check(p, s) {
     for (const t of new Set(all.map(x => x.start))) {
       const now = all.filter(x => x.start <= t && x.end > t);
       assert.ok(now.filter(x => x.k === 'prep' && !(x.help && s.helpers)).length <= s.cooks, `too many cooks at ${hhmm(t)}`);
+      assert.ok(now.filter(x => x.k === 'slow').length <= s.slow, 'slow cooker overfull');
       assert.ok(now.filter(x => x.k === 'hob').length <= s.rings, `too many rings at ${hhmm(t)}`);
       assert.ok(now.filter(x => x.where === 'Air fryer').reduce((n, x) => n + x.units, 0) <= s.air, 'air fryer overfull');
       for (let o = 0; o < s.ovens; o++) {
@@ -80,7 +81,7 @@ test('shopping merges the same item across dishes', () => {
 
 test('ingredient names and units are consistent', () => {
   const seen = {};
-  for (const d of DISHES) for (const l of d.ing) {
+  for (const d of DISHES) for (const l of [...d.ing, ...(d.methods || []).flatMap(m => m.ing || [])]) {
     const [n, q, u, a] = l.split('|');
     assert.ok(a && (q === 'W' || Number.isFinite(+q)), l);
     if (seen[n]) assert.equal(seen[n], u + a, `${n} differs between dishes`);
@@ -142,4 +143,25 @@ test('turkey foil times default sensibly and can be changed', () => {
   assert.equal(hhmm(off(q).t), '11:45');
   assert.ok(!off(plan({ ...s, foilOff: { turkey: 0 } })));
   assert.equal(find(plan({ ...s, times: { 'turkey.2': 200 } }), 'Roast the turkey').mins, 200);
+});
+
+test('every cooking method can be planned within the limits', () => {
+  for (const d of DISHES.filter(d => d.methods)) for (const m of d.methods) for (const night of [false, true]) {
+    const s = { ...defaults(), dishes: { ...defaults().dishes, [d.id]: true }, method: { [d.id]: m.id }, slow: 1, ovens: 2, night };
+    const p = plan(s); check(p, s);
+    const used = [...p.day.steps, ...p.night.steps].filter(x => x.dish.id === d.id);
+    assert.equal(used.some(x => x.k === 'slow'), m.needs === 'slow', `${d.id} ${m.id}`);
+    assert.ok(p.day.events.every(e => e.t >= 0) && p.night.events.every(e => e.t < 0), `${d.id} ${m.id} is on the wrong day`);
+    assert.equal(new Set([...p.day.events, ...p.night.events].map(e => e.key)).size, p.day.events.length + p.night.events.length);
+  }
+});
+
+test('slow cooked ham: high is a morning start, low goes in the night before', () => {
+  const s = { ...defaults(), dishes: { ...defaults().dishes, ham: true }, slow: 1 };
+  const at = p => [...p.night.events, ...p.day.events].find(e => e.text === 'Slow cook the ham').t;
+  const high = plan({ ...s, method: { ham: 'high' } }), low = plan({ ...s, method: { ham: 'low' } });
+  assert.ok(at(high) > 360 && at(high) < 720);
+  assert.equal(hhmm(at(low)), '22:30');
+  assert.ok(low.first > 360);
+  assert.ok(plan({ ...s, slow: 0, method: { ham: 'high' } }).warnings.some(w => w.includes('no slow cooker')));
 });

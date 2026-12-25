@@ -2,9 +2,12 @@
 //
 // Ingredients: 'Name|amount per person|unit|aisle'. Amount 0 = "check you have it".
 //              Amount W = the joint's weight.
+// Methods: steps and method describe the default way to cook a dish. methods lists the others,
+//          each with its own steps, any extra ingredients, and needs: 'slow' for a slow cooker.
 // Steps:
-//   k     prep (needs a cook) | oven | hob | rest (nobody and nothing needed)
-//   m     default minutes, or 'weight' to work it out from the joint's weight
+//   k     prep (needs a cook) | oven | hob | slow (slow cooker) | rest (nobody and nothing needed)
+//   m     default minutes, 'weight' for the joint's usual sum, or a function of its weight in kg
+//   setting   slow cooker High or Low. overnight: goes in before bed instead of in the small hours
 //   nb    can be done the night before; the text says how to store it
 //   t     fan oven temperature: [lowest, highest, ideal] in Celsius
 //   u     oven space out of 9 (3 shelves x 3 small trays) when feeding 8
@@ -24,15 +27,29 @@ export const AISLES = {
 };
 
 export const CATEGORIES = [
-  ['main', 'Mains'], ['trim', 'Trimmings'], ['veg', 'Potatoes and veg'],
+  ['main', 'Meats and mains'], ['trim', 'Trimmings'], ['veg', 'Potatoes and veg'],
   ['sauce', 'Gravy and sauces'], ['starter', 'Starters'], ['pud', 'Puddings and after'],
   ['table', 'Table and helping out'],
+];
+
+// Slow cooker steps, on High for the same day or on Low overnight.
+const slow = (n, high, low, d) => ({
+  high: { k: 'slow', n, m: high, setting: 'High', hold: 60, d },
+  low: { k: 'slow', n, m: low, setting: 'Low', hold: 420, overnight: true, d: `${d} Once done, let it switch to warm.` },
+});
+const hamSlow = slow('Slow cook the ham', 240, 480, 'Just cover with cider, cola or water. Start from fully defrosted, and keep the lid on.');
+const crownSlow = slow('Slow cook the turkey crown', 270, 480, 'Sit it on the onion with a splash of stock. For crowns up to about 2.5 kg, fully defrosted. It must reach 75°C.');
+const beefSlow = slow('Slow cook the beef', 300, 480, 'Add the veg and stock. Brisket or silverside suits this better than a lean roasting joint.');
+const glazeHam = ahead => [
+  { k: 'prep', n: 'Score, stud and glaze the ham', m: 15, nb: ahead ? 'Carry straight on to the oven.' : undefined, late: true, d: 'Lift off the skin, leaving the fat on.' },
+  { k: 'oven', n: 'Bake the glazed ham', m: 30, t: [165, 210, 190], u: 2, nb: ahead ? 'Cool, then wrap and refrigerate. Serve cold.' : undefined, hold: 60, d: 'Check it has reached 75°C in the middle.' },
+  { k: 'prep', n: 'Slice the ham', m: 10, late: true, hold: 20 },
 ];
 
 const poultry = kg => 20 * kg + (kg < 4 ? 70 : 90);
 
 export const DISHES = [
-  { id: 'turkey', name: 'Whole turkey', cat: 'main', on: true,
+  { id: 'turkey', name: 'Whole turkey', cat: 'main', on: true, method: 'Roast, foil on then off',
     weight: { pp: 0.5, min: 3, max: 10, mins: poultry }, poultry: true,
     ing: ['Whole turkey|W|kg|meat', 'Smoked streaky bacon|1|rashers|meat', 'Butter|12|g|chill', 'Red wine|15|ml|drink', 'Garlic salt|0||check', 'Kitchen foil|0||check'],
     steps: [
@@ -41,8 +58,15 @@ export const DISHES = [
       { k: 'oven', n: 'Roast the turkey', m: 'weight', t: [155, 170, 160], u: 6, hold: 60, foil: 40, d: 'It is done when the thickest part of the thigh and breast reaches 75°C and the juices run clear. If your label gives a different time, use that.' },
       { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Check it has reached 75°C first. Pour the juices into the gravy.' },
       { k: 'prep', n: 'Carve the turkey', m: 15, late: true, hold: 5 },
-    ] },
-  { id: 'crown', name: 'Turkey crown', cat: 'main', weight: { pp: 0.3, min: 1.5, max: 5, mins: poultry }, poultry: true,
+    ],
+    methods: [{ id: 'flat', name: 'Spatchcock, roast flat', steps: [
+      { k: 'prep', n: 'Flatten the turkey, butter it and lay bacon on top', m: 25, nb: 'Cover and keep on the bottom shelf of the fridge.', d: 'Take out the giblets, cut out the backbone with strong scissors, turn over and press flat. A butcher will do this for you.' },
+      { k: 'rest', n: 'Turkey out of the fridge', m: 45, hold: 15 },
+      { k: 'oven', n: 'Roast the flattened turkey', m: kg => 12 * kg + 40, t: [170, 190, 180], u: 6, hold: 45, d: 'Cooks much faster than a whole bird, so start checking early. Done when the thickest parts reach 75°C.' },
+      { k: 'rest', n: 'Turkey out, rest under foil', m: 30, stretch: true, d: 'Pour the juices into the gravy.' },
+      { k: 'prep', n: 'Carve the turkey', m: 15, late: true, hold: 5 },
+    ] }] },
+  { id: 'crown', name: 'Turkey crown', cat: 'main', method: 'Roast, foil on then off', weight: { pp: 0.3, min: 1.5, max: 5, mins: poultry }, poultry: true,
     ing: ['Turkey crown|W|kg|meat', 'Smoked streaky bacon|1|rashers|meat', 'Butter|10|g|chill', 'Garlic salt|0||check', 'Kitchen foil|0||check'],
     steps: [
       { k: 'prep', n: 'Butter the crown and lay bacon on top', m: 10, nb: 'Cover and keep on the bottom shelf of the fridge.' },
@@ -50,8 +74,15 @@ export const DISHES = [
       { k: 'oven', n: 'Roast the turkey crown', m: 'weight', t: [155, 170, 160], u: 4, hold: 45, foil: 30, d: 'Done when the thickest part reaches 75°C. If your label gives a different time, use that.' },
       { k: 'rest', n: 'Crown out, rest under foil', m: 30, stretch: true },
       { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
-    ] },
-  { id: 'beef', name: 'Roast beef', cat: 'main', weight: { pp: 0.25, min: 1, max: 5, mins: kg => 45 * kg + 20 },
+    ],
+    methods: ['high', 'low'].map(x => ({ id: x, name: `Slow cooker on ${x}, then crisp`, needs: 'slow', ing: ['Onions|0.25||veg', 'Chicken stock cubes|0||check'], steps: [
+      { k: 'prep', n: 'Season the crown and slice the onion', m: 10, late: true },
+      crownSlow[x],
+      { k: 'oven', n: 'Crisp the skin of the crown', m: 15, t: [190, 220, 200], u: 4, hold: 30, d: 'Check it has reached 75°C in the middle.' },
+      { k: 'rest', n: 'Crown out, rest under foil', m: 20, stretch: true },
+      { k: 'prep', n: 'Carve the crown', m: 10, late: true, hold: 5 },
+    ] })) },
+  { id: 'beef', name: 'Beef', cat: 'main', method: 'Roast', weight: { pp: 0.25, min: 1, max: 5, mins: kg => 45 * kg + 20 },
     ing: ['Beef roasting joint|W|kg|meat', 'English mustard|0||check', 'Olive oil|0||check'],
     steps: [
       { k: 'rest', n: 'Beef out of the fridge', m: 45, hold: 15 },
@@ -59,14 +90,27 @@ export const DISHES = [
       { k: 'oven', n: 'Roast the beef', m: 'weight', t: [155, 180, 170], u: 3, hold: 30, d: 'For medium, take it out when the middle reaches about 55°C; it carries on cooking as it rests.' },
       { k: 'rest', n: 'Beef out, rest under foil', m: 20, stretch: true },
       { k: 'prep', n: 'Carve the beef', m: 10, late: true, hold: 5 },
-    ] },
-  { id: 'ham', name: 'Glazed ham', cat: 'main', weight: { pp: 0.2, min: 1, max: 5, mins: kg => 45 * kg + 20 },
+    ],
+    methods: ['high', 'low'].map(x => ({ id: x, name: `Slow cooker on ${x}`, needs: 'slow', ing: ['Carrots|50|g|veg', 'Onions|0.25||veg', 'Beef stock cubes|0||check'], steps: [
+      { k: 'prep', n: 'Season the beef and chop its veg', m: 10, late: true },
+      { k: 'hob', n: 'Brown the beef all over', m: 10, hold: 5 },
+      beefSlow[x],
+      { k: 'rest', n: 'Beef out, rest under foil', m: 15, stretch: true, d: 'The liquid makes a good gravy.' },
+      { k: 'prep', n: 'Carve the beef', m: 10, late: true, hold: 5 },
+    ] })) },
+  { id: 'ham', name: 'Ham', cat: 'main', method: 'Boil, then glaze', weight: { pp: 0.2, min: 1, max: 5, mins: kg => 45 * kg + 20 },
     ing: ['Gammon joint|W|kg|meat', 'Honey|10|g|cup', 'English mustard|0||check', 'Cloves|0||check'],
     steps: [
       { k: 'hob', n: 'Simmer the gammon', m: 'weight', nb: 'Carry straight on to the glaze.', hold: 60, d: 'Start in cold water and time it from when it reaches a simmer.' },
-      { k: 'prep', n: 'Score, stud and glaze the ham', m: 15, nb: 'Carry straight on to the oven.', late: true },
-      { k: 'oven', n: 'Bake the glazed ham', m: 30, t: [165, 210, 190], u: 2, nb: 'Cool, then wrap and refrigerate. Serve cold.', hold: 60 },
-      { k: 'prep', n: 'Slice the ham', m: 10, late: true, hold: 20 },
+      ...glazeHam(true),
+    ],
+    methods: [
+      { id: 'high', name: 'Slow cooker on high, then glaze', needs: 'slow', ing: ['Cider, cola or apple juice|100|ml|drink'],
+        steps: [{ ...hamSlow.high, nb: 'Carry straight on to the glaze.' }, ...glazeHam(true)] },
+      { id: 'low', name: 'Slow cooker on low overnight, then glaze', needs: 'slow', ing: ['Cider, cola or apple juice|100|ml|drink'],
+        steps: [hamSlow.low, ...glazeHam(false)] },
+      { id: 'roast', name: 'Roast in foil, then glaze',
+        steps: [{ k: 'oven', n: 'Roast the ham in a foil parcel', m: kg => 60 * kg + 30, t: [155, 180, 160], u: 2, nb: 'Carry straight on to the glaze.', hold: 60, d: 'Add a splash of water to the tin and seal the foil well.' }, ...glazeHam(true)] },
     ] },
   { id: 'nutroast', name: 'Nut roast', cat: 'main', veg: true,
     ing: ['Mixed nuts|40|g|cup', 'Chestnut mushrooms|40|g|veg', 'Onions|0.25||veg', 'Breadcrumbs|20|g|cup', 'Vegetarian hard cheese|15|g|chill', 'Eggs|0.25||chill', 'Sage|0.3|sprigs|veg'],
@@ -145,13 +189,17 @@ export const DISHES = [
       { k: 'prep', n: 'Finely slice the sprouts and bacon', m: 10, nb: 'Bag the sprouts and bacon separately and refrigerate.', d: 'A food processor slicing disc is quickest.' },
       { k: 'hob', n: 'Fry the bacon and sage, then the sprouts', m: 20, hold: 5, d: 'Crisp the bacon and sage in oil and butter for 5 to 10 minutes. Add damp sprouts, turn the heat up, cover and cook for about 10 minutes. Off the heat, stir in Worcestershire sauce and crushed raw garlic.' },
     ] },
-  { id: 'cabbage', name: 'Braised red cabbage', cat: 'veg', veg: true,
+  { id: 'cabbage', name: 'Braised red cabbage', cat: 'veg', method: 'Hob', veg: true,
     ing: ['Red cabbage|0.125||veg', 'Apples|0.25||veg', 'Onions|0.125||veg', 'Red wine vinegar|10|ml|cup', 'Brown sugar|8|g|cup'],
     steps: [
       { k: 'prep', n: 'Shred the red cabbage, apple and onion', m: 15, nb: 'Carry straight on to the hob.' },
       { k: 'hob', n: 'Braise the red cabbage', m: 90, hold: 60, nb: 'Cool and refrigerate. It tastes better the next day.', d: 'Low heat, lid on, stirring now and then.' },
       { k: 'hob', n: 'Reheat the red cabbage', m: 15, hold: 20, onlyNb: true, d: 'Until piping hot.' },
-    ] },
+    ],
+    methods: [{ id: 'high', name: 'Slow cooker on high', needs: 'slow', steps: [
+      { k: 'prep', n: 'Shred the red cabbage, apple and onion', m: 15, nb: 'Bag and refrigerate.' },
+      { k: 'slow', n: 'Slow cook the red cabbage', m: 240, setting: 'High', hold: 60 },
+    ] }] },
   { id: 'caulicheese', name: 'Cauliflower cheese', cat: 'veg', veg: true,
     ing: ['Cauliflower|0.17||veg', 'Milk|75|ml|chill', 'Mature cheddar|25|g|chill', 'Butter|7|g|chill', 'Plain flour|7|g|cup'],
     steps: [

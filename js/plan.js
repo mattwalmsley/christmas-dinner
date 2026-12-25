@@ -16,7 +16,7 @@ export const defaults = () => ({
   dishes: Object.fromEntries(DISHES.filter(d => d.on).map(d => [d.id, true])),
   custom: [], adults: 8, kids: 0,
   date: christmas(), serve: '13:45', starterGap: 30, pudGap: 60,
-  ovens: 1, rings: 4, air: 0, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
+  ovens: 1, rings: 4, air: 0, slow: 0, method: {}, cooks: 1, names: ['', '', '', ''], helpers: 0, helperNames: ['', '', '', ''], view: 'all', fan: true,
   night: false, nightStart: '18:00', nightOff: {},
   times: {}, weights: {}, foilOn: {}, foilOff: {}, place: {}, recipes: {}, frozen: false,
   have: {}, extras: [], done: {},
@@ -48,7 +48,7 @@ export function clean(raw) {
     custom: arr(raw.custom).filter(c => c && c.name).map((c, i) => ({
       id: /^c\w+$/.test(c.id) ? c.id : 'c' + i, name: str(c.name, 60),
       prep: num(c.prep, 0, 600, 10), cook: num(c.cook, 0, 900, 0),
-      where: ['oven', 'hob', 'none'].includes(c.where) ? c.where : 'none',
+      where: ['oven', 'hob', 'slow', 'none'].includes(c.where) ? c.where : 'none',
       temp: num(c.temp, 50, 250, 180), ahead: !!c.ahead,
       course: ['main', 'starter', 'pud'].includes(c.course) ? c.course : 'main', shop: str(c.shop, 400),
     })),
@@ -56,7 +56,8 @@ export function clean(raw) {
     date: day, serve: clock(raw.serve, d.serve),
     starterGap: num(raw.starterGap, 10, 120, 30), pudGap: num(raw.pudGap, 10, 240, 60),
     ovens: num(raw.ovens, 1, 3, 1), rings: num(raw.rings, 1, 8, 4),
-    air: num(raw.air, 0, 4, 0), cooks: num(raw.cooks, 1, 4, 1), fan: raw.fan !== false,
+    air: num(raw.air, 0, 4, 0), slow: num(raw.slow, 0, 2, 0),
+    method: obj(raw.method, v => (typeof v === 'string' ? v.slice(0, 20) : undefined)), cooks: num(raw.cooks, 1, 4, 1), fan: raw.fan !== false,
     names: four(raw.names), helperNames: four(raw.helperNames), helpers: num(raw.helpers, 0, 4, 0),
     view: ['all', 'split', ...'01234567'].includes(raw.view) ? raw.view : 'all',
     night: !!raw.night, nightStart: clock(raw.nightStart, d.nightStart), nightOff: obj(raw.nightOff, flag),
@@ -88,13 +89,19 @@ function customDish(c) {
   const steps = [];
   if (c.prep) steps.push({ k: 'prep', n: `Prepare: ${c.name}`, m: c.prep, nb: c.ahead ? 'Cover and refrigerate.' : undefined });
   if (c.cook && c.where !== 'none') {
-    steps.push({ k: c.where, n: `Cook: ${c.name}`, m: c.cook, t: [c.temp - 20, c.temp + 20, c.temp], u: 1, hold: 15 });
+    steps.push({ k: c.where, n: `Cook: ${c.name}`, m: c.cook, t: [c.temp - 20, c.temp + 20, c.temp], u: 1, hold: c.where === 'slow' ? 60 : 15, setting: 'Low' });
   }
-  return { id: c.id, name: c.name, cat: c.course, steps, custom: true,
+  return { id: c.id, key: c.id, name: c.name, cat: c.course, steps, custom: true,
     ing: c.shop.split(',').map(x => x.trim().replaceAll('|', ' ')).filter(Boolean).map(x => `${x}|0||own`) };
 }
 
-export const allDishes = s => [...DISHES, ...s.custom.map(customDish)];
+// A dish as it will be cooked. key keeps each method's own timings and ticks apart.
+function cooked(d, s) {
+  const m = d.methods?.find(x => x.id === s.method[d.id]);
+  if (!m || (m.needs === 'slow' && !s.slow)) return { ...d, key: d.id, using: '', missing: m ? m.name : '' };
+  return { ...d, key: `${d.id}~${m.id}`, using: m.id, method: m.name, steps: m.steps, ing: [...d.ing, ...(m.ing || [])] };
+}
+export const allDishes = s => [...DISHES.map(d => cooked(d, s)), ...s.custom.map(customDish)];
 export const chosen = s => allDishes(s).filter(d => d.custom || s.dishes[d.id]);
 
 export function weightOf(d, s) {
@@ -105,16 +112,17 @@ export function weightOf(d, s) {
 
 // Roasting split into covered and uncovered time. The guide total comes from the weight.
 export function foilTimes(d, i, s) {
-  const st = d.steps[i], guide = s.times[`${d.id}.${i}`] ?? Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
-  return { guide, on: s.foilOn[d.id] ?? Math.max(0, guide - st.foil), off: s.foilOff[d.id] ?? Math.min(guide, st.foil) };
+  const st = d.steps[i], guide = s.times[`${d.key}.${i}`] ?? Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
+  return { guide, on: s.foilOn[d.key] ?? Math.max(0, guide - st.foil), off: s.foilOff[d.key] ?? Math.min(guide, st.foil) };
 }
 
 export function stepMinutes(d, i, s) {
   const st = d.steps[i];
   if (st.foil) { const f = foilTimes(d, i, s); return f.on + f.off; }
-  const set = s.times[`${d.id}.${i}`];
+  const set = s.times[`${d.key}.${i}`];
   if (set != null) return set;
   if (st.m === 'weight') return Math.ceil(d.weight.mins(weightOf(d, s)) / 5) * 5;
+  if (typeof st.m === 'function') return Math.ceil(st.m(weightOf(d, s)) / 5) * 5;
   if (st.k !== 'prep' || d.custom) return st.m;
   // Prep defaults are for 8 people. Part of the job is fixed, part grows with numbers.
   return Math.max(5, Math.round(st.m * (0.4 + 0.6 * portions(s) / 8) / 5) * 5);
@@ -129,7 +137,7 @@ class Kitchen {
   constructor(s) {
     this.s = s;
     this.ovens = Array.from({ length: s.ovens }, () => []);
-    this.hob = []; this.air = []; this.hands = []; this.help = [];
+    this.hob = []; this.air = []; this.hands = []; this.help = []; this.slow = [];
   }
 
   // Most of `list` in use at any moment between a and b.
@@ -180,6 +188,13 @@ class Kitchen {
     if (st.k === 'hob') {
       const e = this.latest(end, e => Kitchen.peak(this.hob, e - mins, e) < this.s.rings);
       return e == null ? null : done(this.hob, 'Hob', e, 1);
+    }
+    if (st.k === 'slow') {
+      const free = e => Kitchen.peak(this.slow, e - mins, e) < this.s.slow;
+      let e = this.latest(end, free);
+      // Nobody gets up at 3am to start a ham: put it in at 22:30 instead.
+      if (e != null && st.overnight && e - mins > -90 && e - mins < 420) e = this.latest(mins - 90, free);
+      return e == null ? null : done(this.slow, 'Slow cooker', e, 1);
     }
     const want = this.s.place[d.id], opts = [];
     if (st.af && this.s.air && want !== 'oven' && (want === 'air' || !st.af.manual)) {
@@ -232,26 +247,34 @@ class Kitchen {
 function run(chains, s, clearAt) {
   const kit = new Kitchen(s), steps = [], waits = [];
   let cost = 0, failed = false;
-  for (const { d, list, deadline } of chains) {
-    let next = deadline, after = null;
-    for (let i = list.length - 1; i >= 0; i--) {
+  // Two passes: cooking and last-minute jobs first, then prep that can fill whatever time is left.
+  const work = chains.map(c => {
+    const flexible = c.list.findIndex(({ st }) => st.k !== 'prep' || st.late);
+    return { ...c, flexible: flexible < 0 ? c.list.length : flexible, next: c.deadline, after: null, stuck: false };
+  });
+  for (const pass of [1, 2]) for (const c of work) {
+    const { d, list, flexible } = c;
+    if (c.stuck) continue;
+    let { next, after } = c;
+    for (let i = (pass === 1 ? list.length : flexible) - 1; i >= (pass === 1 ? flexible : 0); i--) {
       const { st, idx, mins } = list[i];
       let end = next;
       if (st.k === 'prep' && !st.late && clearAt != null) end = Math.min(end, clearAt);
       const got = kit.place(st, mins, end, d);
-      if (!got) { failed = true; cost += 1e6; waits.push({ d, st, wait: Infinity }); break; }
+      if (!got) { failed = true; cost += 1e6; waits.push({ d, st, wait: Infinity }); c.stuck = true; break; }
       const wait = next - got.end;
       const hold = st.hold ?? (st.k === 'prep' ? 600 : 15);
       if (st.k !== 'prep') cost += wait * 0.1;
       if (wait > hold) { cost += (wait - hold) * 10 + 50; waits.push({ d, st, wait }); }
       const foil = st.foil ? foilTimes(d, idx, s) : null;
       const note = !foil ? st.d : `${!foil.on ? 'No foil.' : !foil.off ? 'Keep it covered with foil throughout.' : `Cover loosely with foil for ${duration(foil.on)}, then uncover for the last ${duration(foil.off)}.`} ${st.d}`;
-      const row = { ...got, foil, dish: d, idx, k: st.k, name: st.n, note, help: !!st.help, mins: got.end - got.start, wait, stretch: st.stretch };
+      const row = { ...got, foil, dish: d, idx, k: st.k, name: st.n, note, help: !!st.help, setting: st.setting, mins: got.end - got.start, wait, stretch: st.stretch };
       // A rest starts the moment the thing comes out, so any slack becomes extra resting.
       if (after?.stretch) { after.start = got.end; after.mins = after.end - after.start; }
       steps.push(row);
       after = row; next = got.start;
     }
+    Object.assign(c, { next, after });
   }
   const runs = kit.settle();
   for (const x of steps) if (x.oven != null) x.temp = x.slot.temp;
@@ -262,7 +285,7 @@ function run(chains, s, clearAt) {
 // Order matters when an oven is full, so if the obvious order hurts, try others.
 function best(chains, s, clearAt) {
   const firm = c => {
-    const cook = c.list.filter(x => x.st.k === 'oven' || x.st.k === 'hob').at(-1);
+    const cook = c.list.filter(x => ['oven', 'hob', 'slow'].includes(x.st.k)).at(-1);
     return (c.d.weight ? 500 : 0) + (cook ? cook.st.hold ?? 15 : 900);
   };
   let order = [...chains].sort((a, b) => firm(a) - firm(b));
@@ -279,6 +302,8 @@ function best(chains, s, clearAt) {
   return top;
 }
 
+export const COOKING = ['oven', 'hob', 'slow'];
+export const heat = (x, s) => (x.temp ? degrees(x.temp, s) : x.setting || '');
 export const degrees = (c, s) => (s.fan ? `${c}°C fan` : `${c + 20}°C`);
 
 export function plan(s) {
@@ -322,7 +347,9 @@ export function plan(s) {
       warnings.push(`${d.name} for this many people needs ${Math.ceil(portions(s) / af.fit)} air fryer compartments, so it is in the oven instead.`);
     }
   }
-  const first = Math.min(...today.steps.map(x => x.start), main);
+  for (const d of dishes) if (d.missing) warnings.push(`${d.name} is set to “${d.missing}”, but there is no slow cooker in your kitchen, so the plan uses “${d.method}”.`);
+  // Something put on before bed does not count as the start of the day.
+  const first = Math.min(...today.steps.filter(x => x.start >= 0 || !x.dish.steps.some(y => y.overnight)).map(x => x.start), main);
   if (first < 360) warnings.push(`The day starts at ${hhmm(first)}${first < 0 ? ' the day before' : ''}. Doing prep the night before, eating later or adding a cook would help.`);
   const nightEnd = Math.max(...night.steps.map(x => x.end), -1440);
   if (nightEnd > -30) warnings.push(`Night-before prep runs until ${hhmm(nightEnd)}. Start earlier or move some dishes to the day.`);
@@ -332,9 +359,10 @@ export function plan(s) {
     // 12 hours per kg in a fridge, ready by 6pm the day before.
     thaw.push({ dish: d, at: -360 - Math.ceil(12 * weightOf(d, s)) * 60 });
   }
+  const dayEvents = events(today, s, { sit, main, pud, dishes, hasStarter }), late = dayEvents.filter(e => e.t < 0);
   return { dishes, sit, main, pud, hasStarter, hasPud: dishes.some(d => d.cat === 'pud'), first,
-    day: { ...today, events: events(today, s, { sit, main, pud, dishes, hasStarter }) },
-    night: { ...night, events: events(night, s) }, stores, warnings, thaw };
+    day: { ...today, events: dayEvents.filter(e => e.t >= 0) },
+    night: { ...night, events: [...events(night, s), ...late].sort((a, b) => a.t - b.t) }, stores, warnings, thaw };
 }
 
 // The running order: what someone actually does, at a time.
@@ -350,10 +378,10 @@ function events(p, s, meal) {
       { where: name, kind: 'oven', order: 3, key: `run.${r.oven}.${r.temp}.${Math.round(r.end)}` });
   });
   for (const x of p.steps) {
-    const id = `${x.dish.id}.${x.idx}`;
-    const cook = x.k === 'oven' || x.k === 'hob';
+    const id = `${x.dish.key}.${x.idx}`;
+    const cook = COOKING.includes(x.k);
     const where = x.where === 'Air fryer' ? `Air fryer (${x.units})` : x.where;
-    add(x.start, x.name, { where, temp: x.temp ? degrees(x.temp, s) : '', mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help,
+    add(x.start, x.name, { where, temp: heat(x, s), mins: x.mins, note: x.note || '', key: id, dish: x.dish, help: x.help,
       kind: x.k === 'prep' ? 'prep' : x.k === 'rest' ? 'rest' : 'cook', big: cook || x.k === 'rest' });
     if (x.foil?.on && x.foil.off) add(x.end - x.foil.off, `Take the foil off the ${x.dish.name.toLowerCase().replace('whole ', '')}`,
       { where, mins: x.foil.off, note: 'Baste it, and let the skin and bacon crisp up. Put the foil back if it browns too fast.', key: id + '.foil', big: true, dish: x.dish });
@@ -378,7 +406,7 @@ function events(p, s, meal) {
   for (const e of out) if (e.items) {
     const names = e.items.map((x, i) => (i ? x.dish.name.toLowerCase() : x.dish.name));
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-    e.text = `${list} ${e.where === 'Hob' ? 'off the hob' : 'out'}`;
+    e.text = `${list} ${e.where === 'Hob' ? 'off the hob' : e.where === 'Slow cooker' ? 'out of the slow cooker' : 'out'}`;
     if (e.items.some(x => x.wait >= 10)) e.note = 'Cover and keep warm.';
   }
   for (const e of out) e.key = (meal ? 'd.' : 'n.') + e.key;

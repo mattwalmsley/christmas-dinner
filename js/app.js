@@ -1,4 +1,4 @@
-import { CATEGORIES } from './data.js';
+import { CATEGORIES, DISHES } from './data.js';
 import { defaults, clean, webLink, plan, shopping, portions, allDishes, chosen, weightOf, stepMinutes, foilTimes, canAhead, hhmm, duration, degrees, amount, encode, decode, personName, team, jobsFor } from './plan.js';
 import * as fun from './fun.js';
 import { SHEETS, esc, people, longDate, when } from './sheets.js';
@@ -48,7 +48,7 @@ function menuView() {
       <label class="field"><span>Name</span><input name="name" required maxlength="60" autocomplete="off"></label>
       <label class="field"><span>Course</span><select name="course"><option value="main">Main course</option><option value="starter">Starter</option><option value="pud">Pudding</option></select></label>
       <label class="field"><span>Prep minutes</span><input name="prep" type="number" min="0" max="600" value="10" inputmode="numeric"></label>
-      <label class="field"><span>Cooked in</span><select name="where"><option value="oven">Oven</option><option value="hob">Hob</option><option value="none">No cooking</option></select></label>
+      <label class="field"><span>Cooked in</span><select name="where"><option value="oven">Oven</option><option value="hob">Hob</option><option value="slow">Slow cooker</option><option value="none">No cooking</option></select></label>
       <label class="field"><span>Cooking minutes</span><input name="cook" type="number" min="0" max="900" value="30" inputmode="numeric"></label>
       <label class="field"><span>Oven °C fan</span><input name="temp" type="number" min="50" max="250" value="180" inputmode="numeric"></label>
       <label class="field wide"><span>To buy, separated by commas</span><input name="shop" maxlength="400" autocomplete="off"></label>
@@ -56,27 +56,29 @@ function menuView() {
       <button class="btn wide">Add dish</button></form></section>`;
 }
 
+const DEFAULTS = Object.fromEntries(DISHES.map(d => [d.id, d.method]));
 function dishRow(d) {
   const on = d.custom || S.dishes[d.id], open = on && openDish === d.id;
   const tags = [d.weight && on ? `${weightOf(d, S)} kg` : '', d.veg ? 'Vegetarian' : '', canAhead(d) ? 'Can start the night before' : '', d.steps.every(x => x.help) ? 'Suits a helper' : ''].filter(Boolean).map((t, i) => (i ? t.toLowerCase() : t)).join(', ');
   return `<li class="dish ${on ? 'on' : ''}">${d.custom ? `<div class="check own"><span class="lbl">${esc(d.name)}<small>${tags}</small></span></div>` : check('dish', d.id, on, esc(d.name), tags)}
     ${on ? `<button type="button" class="quiet" id="open-${d.id}" data-act="open" data-id="${d.id}" aria-expanded="${!!open}" aria-label="Details for ${esc(d.name)}">Details</button>` : ''}
+    ${on && d.methods ? `<label class="method"><span>Cook it by</span><select id="m-${d.id}" data-act="method" data-id="${d.id}"><option value="">${esc(DEFAULTS[d.id])}</option>${d.methods.map(m => `<option value="${m.id}" ${d.using === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : ''}
     ${open ? details(d) : ''}</li>`;
 }
 
 function foilFields(d, i) {
   const f = foilTimes(d, i, S);
-  const one = (act, label, v) => `<label class="field"><span>${label}</span><span class="mins"><input type="number" id="${act}-${d.id}" data-act="${act}" data-id="${d.id}" min="0" max="900" step="5" inputmode="numeric" value="${v}"> min</span></label>`;
+  const one = (act, label, v) => `<label class="field"><span>${label}</span><span class="mins"><input type="number" id="${act}-${d.id}" data-act="${act}" data-id="${d.key}" min="0" max="900" step="5" inputmode="numeric" value="${v}"> min</span></label>`;
   return `${one('foilOn', 'Roast under foil', f.on)}${one('foilOff', 'Roast with the foil off', f.off)}
     <p class="small">${duration(f.on + f.off)} in the oven. ${f.on + f.off === f.guide ? 'That matches the guide' : `The guide is ${duration(f.guide)}`} for ${weightOf(d, S)} kg.${f.on + f.off < f.guide ? ' Yours is shorter, so check carefully that it reaches 75°C.' : ''}</p>`;
 }
 
 function details(d) {
   const af = d.steps.find(x => x.af);
-  const edited = d.steps.some((_, i) => S.times[`${d.id}.${i}`] != null) || [S.weights, S.foilOn, S.foilOff].some(o => o[d.id] != null);
+  const edited = d.steps.some((_, i) => S.times[`${d.key}.${i}`] != null) || [S.weights, S.foilOn, S.foilOff].some(o => o[d.id] != null || o[d.key] != null);
   return `<div class="details">
     ${d.weight ? `<label class="field"><span>Weight in kg<small>Sets the roasting time</small></span><input type="number" id="w-${d.id}" data-act="weight" data-id="${d.id}" min="0.5" max="15" step="0.1" value="${weightOf(d, S)}"></label>` : ''}
-    ${d.steps.map((st, i) => st.onlyNb && !(S.night && !S.nightOff[d.id]) ? '' : st.foil ? foilFields(d, i) : `<label class="field"><span>${esc(st.n)}</span><span class="mins"><input type="number" id="t-${d.id}-${i}" data-act="time" data-id="${d.id}.${i}" min="0" max="900" step="5" inputmode="numeric" value="${stepMinutes(d, i, S)}"> min</span></label>`).join('')}
+    ${d.steps.map((st, i) => st.onlyNb && !(S.night && !S.nightOff[d.id]) ? '' : st.foil ? foilFields(d, i) : `<label class="field"><span>${esc(st.n)}</span><span class="mins"><input type="number" id="t-${d.id}-${i}" data-act="time" data-id="${d.key}.${i}" min="0" max="900" step="5" inputmode="numeric" value="${stepMinutes(d, i, S)}"> min</span></label>`).join('')}
     ${af && S.air ? `<label class="field"><span>Cook in</span><select id="p-${d.id}" data-act="place" data-id="${d.id}">${[['', 'Whichever suits'], ['oven', 'Oven'], ['air', 'Air fryer']].map(([v, n]) => `<option value="${v}" ${(S.place[d.id] || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
     ${d.cat === 'table' ? '' : `<label class="link"><span>Your recipe link</span><input type="url" id="r-${d.id}" data-act="recipe" data-id="${d.id}" value="${esc(S.recipes[d.id] || '')}" placeholder="https://" autocomplete="off"></label>
     <p class="small">${S.recipes[d.id] ? `<a href="${esc(S.recipes[d.id])}" target="_blank" rel="noopener">Open your recipe</a>` : `<a href="https://www.bbcgoodfood.com/search?q=${encodeURIComponent(d.name)}" target="_blank" rel="noopener">Search BBC Good Food</a>, sort by rating, then paste the link here. Match the timings above to your recipe.`}</p>`}
@@ -93,7 +95,7 @@ function kitchenView(p) {
     <section class="panel"><h3>Time</h3>${input('date', 'Date', 'date', 'required')}${input('serve', 'Sit down at', 'time', 'required')}
       ${p.hasStarter ? input('starterGap', 'Minutes from starter to main', 'number', 'min="10" max="120" step="5" inputmode="numeric"') : ''}
       ${p.hasPud ? input('pudGap', 'Minutes from main to pudding', 'number', 'min="10" max="240" step="5" inputmode="numeric"') : ''}</section>
-    <section class="panel"><h3>Kitchen</h3>${stepper('ovens', 'Ovens', 1, 3)}${stepper('rings', 'Hob rings', 1, 8)}${stepper('air', 'Air fryer compartments', 0, 4)}
+    <section class="panel"><h3>Kitchen</h3>${stepper('ovens', 'Ovens', 1, 3)}${stepper('rings', 'Hob rings', 1, 8)}${stepper('air', 'Air fryer compartments', 0, 4)}${stepper('slow', 'Slow cookers', 0, 2)}
       ${toggle('fan', 'Show fan oven temperatures', 'Turn off for a conventional oven')}</section>
     <section class="panel"><h3>People</h3>${stepper('cooks', 'Cooking', 1, 4, 'Prep, oven and hob')}${names('names', S.cooks, 'Cook')}
       ${stepper('helpers', 'Helping, not cooking', 0, 4, 'Table, drinks, plates and washing up')}${names('helperNames', S.helpers, 'Helper')}
@@ -317,6 +319,10 @@ document.addEventListener('change', e => {
     const url = webLink(el.value);
     if (url) S.recipes[id] = url; else { delete S.recipes[id]; if (el.value.trim()) toast('That link needs to start with https://'); }
   }
+  else if (act === 'method') {
+    if (el.value) S.method[id] = el.value; else delete S.method[id];
+    if (!S.slow && DISHES.find(d => d.id === id).methods.find(m => m.id === el.value)?.needs) { S.slow = 1; toast('Slow cooker added to your kitchen'); }
+  }
   else if (act === 'place') { if (el.value) S.place[id] = el.value; else delete S.place[id]; }
   else if (act === 'sheet') { if (el.checked) picked.add(id); else picked.delete(id); }
   else if (act === 'large') bigType = el.checked;
@@ -331,7 +337,7 @@ document.addEventListener('click', e => {
   if (act === 'bump') S[id] += Number(el.dataset.by);
   else if (act === 'view') S.view = id;
   else if (act === 'open') openDish = openDish === id ? null : id;
-  else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) delete o[id]; }
+  else if (act === 'reset') { for (const k of Object.keys(S.times)) if (k.startsWith(id + '.') || k.startsWith(id + '~')) delete S.times[k]; for (const o of [S.weights, S.foilOn, S.foilOff]) for (const k of Object.keys(o)) if (k === id || k.startsWith(id + '~')) delete o[k]; }
   else if (act === 'remove') S.custom = S.custom.filter(c => c.id !== id);
   else if (act === 'unextra') S.extras = S.extras.filter(x => x !== id);
   else if (act === 'undone') S.done = {};
